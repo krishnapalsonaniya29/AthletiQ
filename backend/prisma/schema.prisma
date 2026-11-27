@@ -1,0 +1,117 @@
+// AthletIQ - Prisma Schema
+// PostgreSQL Database Schema for AthletIQ
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(uuid())
+  name         String
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  profile        UserProfile?
+  workoutSessions WorkoutSession[]
+
+  @@map("users")
+  @@index([email])
+}
+
+model UserProfile {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  age       Int?
+  weight    Float?   // in kg
+  height    Float?   // in cm
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+model Exercise {
+  id             String   @id @default(uuid())
+  datasetId      String?  @unique @map("dataset_id")
+  name           String
+  category       String
+  bodyPart       String   @map("body_part")
+  targetMuscles  Json     @default("[]") @map("target_muscles")
+  equipment      String   @default("bodyweight")
+  instructions   Json     @default("[]")
+  description    String?
+  imagePath      String?  @map("image_path")
+  gifPath        String?  @map("gif_path")
+  isSupported    Boolean  @default(false) @map("is_supported")
+  difficulty     String   @default("beginner")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workoutSessions WorkoutSession[]
+
+  @@map("exercises")
+  @@index([category])
+  @@index([bodyPart])
+  @@index([isSupported])
+}
+
+model WorkoutSession {
+  id                 String   @id @default(uuid())
+  userId             String   @map("user_id")
+  exerciseId         String   @map("exercise_id")
+  targetReps         Int      @map("target_reps")
+  completedReps      Int      @default(0) @map("completed_reps")
+  correctReps        Int      @default(0) @map("correct_reps")
+  incorrectReps      Int      @default(0) @map("incorrect_reps")
+  averageFormAccuracy Float   @default(0) @map("average_form_accuracy")
+  durationSeconds    Int      @default(0) @map("duration_seconds")
+  startedAt          DateTime @map("started_at")
+  completedAt        DateTime? @map("completed_at")
+  sessionStatus      String   @default("active") @map("session_status") // active, completed, interrupted, pending_sync
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id])
+  metrics  SessionMetric[]
+  feedback SessionFeedback[]
+
+  @@map("workout_sessions")
+  @@index([userId])
+  @@index([exerciseId])
+  @@index([startedAt])
+  @@index([userId, startedAt])
+}
+
+model SessionMetric {
+  id         String   @id @default(uuid())
+  sessionId  String   @map("session_id")
+  metricName String   @map("metric_name")
+  metricValue Float   @map("metric_value")
+  recordedAt DateTime @default(now()) @map("recorded_at")
+
+  session WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("session_metrics")
+  @@index([sessionId])
+}
+
+model SessionFeedback {
+  id              String   @id @default(uuid())
+  sessionId       String   @map("session_id")
+  feedbackType    String   @map("feedback_type") // form_error, posture_tip, encouragement
+  feedbackMessage String   @map("feedback_message")
+  timestamp       DateTime @default(now())
+
+  session WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@map("session_feedback")
+  @@index([sessionId])
+}
