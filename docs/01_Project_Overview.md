@@ -36,7 +36,7 @@ AthletIQ directly addresses these gaps by embedding a full biomechanical analysi
 
 2. **Compute clinically meaningful joint angles** (knee flexion, hip flexion, elbow flexion, spinal alignment) using the law of cosines applied to 3D landmark coordinates.
 
-3. **Provide exercise-specific biomechanical feedback** during Squats, Push-ups, Bicep Curls, and Lunges, expandable to additional exercises through a modular analysis engine.
+3. **Provide exercise-specific biomechanical feedback** during 10 bodyweight exercises (Squats, Push-Ups, Lunges, Cross-Armed Sit-Ups, Mountain Climbers, Jumping Jacks, Glute Bridges, Pike Push-Ups, High Knees, Leg Raises), expandable to additional exercises through a modular analysis engine.
 
 4. **Automate repetition counting** via per-exercise state machines, removing the cognitive burden of manual counting from the athlete.
 
@@ -90,7 +90,7 @@ After each session, aggregated metrics (reps, sets, form accuracy, duration) are
 
 - Android mobile application (Flutter; API 24+)
 - On-device AI inference only (no cloud video upload)
-- 4 fully analysed exercises: Squats, Push-ups, Bicep Curls, Lunges
+- 10 fully analysed bodyweight exercises (no equipment): Squats, Push-Ups, Lunges, Cross-Armed Sit-Ups, Mountain Climbers, Jumping Jacks, Glute Bridges, Pike Push-Ups, High Knees, Leg Raises
 - RESTful backend API with PostgreSQL persistence
 - Exercise catalogue seeded from Gym Visual dataset
 - User authentication and profile management

@@ -1,284 +1,258 @@
 // lib/features/biomechanics/biomechanics_engine.dart
+//
+// Pure geometry helpers for biomechanical analysis of MediaPipe landmarks.
+// Nothing in here knows about specific exercises.
 
 import 'dart:math' as math;
 
 import '../pose_detection/models/pose_landmark.dart';
-import 'exercise_analyzer.dart';
 
-/// Pure-static engine for computing biomechanical metrics from raw landmarks.
-///
-/// All angle calculations operate on 3-D coordinates supplied by MediaPipe's
-/// BlazePose GHUM 3-D Full model, so the results are more accurate than
-/// 2-D-only approaches.
+typedef L = PoseLandmark;
+
+class Vec3 {
+  final double x, y, z;
+  const Vec3(this.x, this.y, this.z);
+
+  Vec3 operator -(Vec3 o) => Vec3(x - o.x, y - o.y, z - o.z);
+  Vec3 operator +(Vec3 o) => Vec3(x + o.x, y + o.y, z + o.z);
+  Vec3 scale(double s) => Vec3(x * s, y * s, z * s);
+  double dot(Vec3 o) => x * o.x + y * o.y + z * o.z;
+  double get length => math.sqrt(x * x + y * y + z * z);
+  bool get isFinite => x.isFinite && y.isFinite && z.isFinite;
+}
+
 class BiomechanicsEngine {
-  BiomechanicsEngine._(); // prevent instantiation
+  BiomechanicsEngine._();
 
-  // ─── Core angle calculation ───────────────────────────────────────────────
+  static const double _radToDeg = 180.0 / math.pi;
 
-  /// Returns the angle (degrees) at vertex [b] formed by the ray b→a and b→c.
-  ///
-  /// Uses the dot-product form of the law of cosines so it handles any
-  /// triangle, degenerate or not, without division-by-zero panics.
-  static double calculateAngle(
-    PoseLandmark a,
-    PoseLandmark b,
-    PoseLandmark c,
-  ) {
-    // Vectors from B to A and from B to C.
-    final double bax = a.x - b.x;
-    final double bay = a.y - b.y;
-    final double baz = a.z - b.z;
+  // ─── Coordinate access ───────────────────────────────────────────────────
 
-    final double bcx = c.x - b.x;
-    final double bcy = c.y - b.y;
-    final double bcz = c.z - b.z;
-
-    final double dot = bax * bcx + bay * bcy + baz * bcz;
-    final double magBA = math.sqrt(bax * bax + bay * bay + baz * baz);
-    final double magBC = math.sqrt(bcx * bcx + bcy * bcy + bcz * bcz);
-
-    if (magBA < 1e-9 || magBC < 1e-9) return 0.0;
-
-    // Clamp to [-1, 1] to guard against floating-point drift.
-    final double cosAngle = (dot / (magBA * magBC)).clamp(-1.0, 1.0);
-    return math.acos(cosAngle) * (180.0 / math.pi);
+  /// World coordinates (metres). Falls back to aspect-corrected image
+  /// coordinates if the native side did not provide world landmarks.
+  static Vec3 world(PoseFrame f, int i) {
+    if (!f.hasWorld) return image(f, i);
+    final l = f.landmarks[i];
+    return Vec3(l.wx, l.wy, l.wz);
   }
 
-  // ─── Convenience joint-angle accessors ───────────────────────────────────
-
-  /// Knee angle: hip → knee → ankle.
-  static double? getKneeAngle(List<PoseLandmark> landmarks, bool isLeft) {
-    final int hip = isLeft ? PoseLandmark.LEFT_HIP : PoseLandmark.RIGHT_HIP;
-    final int knee = isLeft ? PoseLandmark.LEFT_KNEE : PoseLandmark.RIGHT_KNEE;
-    final int ankle =
-        isLeft ? PoseLandmark.LEFT_ANKLE : PoseLandmark.RIGHT_ANKLE;
-    if (!validateLandmarks(landmarks, [hip, knee, ankle])) return null;
-    return calculateAngle(
-      landmarks[hip],
-      landmarks[knee],
-      landmarks[ankle],
-    );
+  /// Image coordinates in pixels of the upright analysis frame. x and y share
+  /// the same unit, so 2-D angles measured here are not aspect-distorted.
+  static Vec3 image(PoseFrame f, int i) {
+    final l = f.landmarks[i];
+    final s = f.imageSize;
+    return Vec3(l.x * s.width, l.y * s.height, l.z * s.width);
   }
 
-  /// Hip angle: shoulder → hip → knee.
-  static double? getHipAngle(List<PoseLandmark> landmarks, bool isLeft) {
-    final int shoulder =
-        isLeft ? PoseLandmark.LEFT_SHOULDER : PoseLandmark.RIGHT_SHOULDER;
-    final int hip = isLeft ? PoseLandmark.LEFT_HIP : PoseLandmark.RIGHT_HIP;
-    final int knee = isLeft ? PoseLandmark.LEFT_KNEE : PoseLandmark.RIGHT_KNEE;
-    if (!validateLandmarks(landmarks, [shoulder, hip, knee])) return null;
-    return calculateAngle(
-      landmarks[shoulder],
-      landmarks[hip],
-      landmarks[knee],
-    );
-  }
+  static Vec3 midpoint(Vec3 a, Vec3 b) => (a + b).scale(0.5);
 
-  /// Elbow angle: shoulder → elbow → wrist.
-  static double? getElbowAngle(List<PoseLandmark> landmarks, bool isLeft) {
-    final int shoulder =
-        isLeft ? PoseLandmark.LEFT_SHOULDER : PoseLandmark.RIGHT_SHOULDER;
-    final int elbow =
-        isLeft ? PoseLandmark.LEFT_ELBOW : PoseLandmark.RIGHT_ELBOW;
-    final int wrist =
-        isLeft ? PoseLandmark.LEFT_WRIST : PoseLandmark.RIGHT_WRIST;
-    if (!validateLandmarks(landmarks, [shoulder, elbow, wrist])) return null;
-    return calculateAngle(
-      landmarks[shoulder],
-      landmarks[elbow],
-      landmarks[wrist],
-    );
-  }
+  // ─── Reliability ─────────────────────────────────────────────────────────
 
-  /// Shoulder angle: elbow → shoulder → hip.
-  static double? getShoulderAngle(List<PoseLandmark> landmarks, bool isLeft) {
-    final int elbow =
-        isLeft ? PoseLandmark.LEFT_ELBOW : PoseLandmark.RIGHT_ELBOW;
-    final int shoulder =
-        isLeft ? PoseLandmark.LEFT_SHOULDER : PoseLandmark.RIGHT_SHOULDER;
-    final int hip = isLeft ? PoseLandmark.LEFT_HIP : PoseLandmark.RIGHT_HIP;
-    if (!validateLandmarks(landmarks, [elbow, shoulder, hip])) return null;
-    return calculateAngle(
-      landmarks[elbow],
-      landmarks[shoulder],
-      landmarks[hip],
-    );
-  }
-
-  // ─── Landmark validation ──────────────────────────────────────────────────
-
-  /// Returns true if [landmarks] contains all [indices] with reliable scores.
-  static bool validateLandmarks(
-    List<PoseLandmark> landmarks,
-    List<int> indices,
-  ) {
-    if (landmarks.length < 33) return false;
+  /// All [indices] are visible above the reliability threshold and inside the frame.
+  static bool reliable(PoseFrame f, Iterable<int> indices) {
+    if (!f.hasPose) return false;
     for (final i in indices) {
-      if (i < 0 || i >= landmarks.length) return false;
-      if (!landmarks[i].isReliable) return false;
+      final l = f.landmarks[i];
+      if (!l.isReliable || !l.isInFrame) return false;
     }
     return true;
   }
 
-  // ─── Body alignment score (push-up plank) ────────────────────────────────
+  /// Indices from [indices] that are not reliably observed.
+  static List<int> missing(PoseFrame f, Iterable<int> indices) =>
+      [for (final i in indices) if (!f.landmarks[i].isReliable || !f.landmarks[i].isInFrame) i];
 
-  /// Computes a 0-100 body-alignment score for the plank position.
-  ///
-  /// A perfect plank has the shoulder, hip, and ankle on a straight line.
-  /// We average the left-side and right-side scores.
-  static double getBodyAlignmentScore(List<PoseLandmark> landmarks) {
-    if (landmarks.length < 33) return 0.0;
-
-    double totalScore = 0.0;
-    int validSides = 0;
-
-    for (final isLeft in [true, false]) {
-      final int shoulderIdx =
-          isLeft ? PoseLandmark.LEFT_SHOULDER : PoseLandmark.RIGHT_SHOULDER;
-      final int hipIdx =
-          isLeft ? PoseLandmark.LEFT_HIP : PoseLandmark.RIGHT_HIP;
-      final int ankleIdx =
-          isLeft ? PoseLandmark.LEFT_ANKLE : PoseLandmark.RIGHT_ANKLE;
-
-      if (!validateLandmarks(landmarks, [shoulderIdx, hipIdx, ankleIdx])) {
-        continue;
-      }
-
-      // The angle at the hip (shoulder→hip→ankle) should be close to 180°
-      // for a perfect plank.
-      final double angle = calculateAngle(
-        landmarks[shoulderIdx],
-        landmarks[hipIdx],
-        landmarks[ankleIdx],
-      );
-
-      // Map: 180° → 100, 90° → 0 (linear, clamped).
-      final double score = ((angle - 90.0) / 90.0 * 100.0).clamp(0.0, 100.0);
-      totalScore += score;
-      validSides++;
+  /// Mean visibility of [indices]; used to pick the better-observed body side.
+  static double meanVisibility(PoseFrame f, List<int> indices) {
+    if (indices.isEmpty) return 0;
+    var s = 0.0;
+    for (final i in indices) {
+      s += f.landmarks[i].visibility;
     }
-
-    return validSides == 0 ? 0.0 : totalScore / validSides;
+    return s / indices.length;
   }
 
-  // ─── Posture matching score ───────────────────────────────────────────────
+  // ─── Angles ──────────────────────────────────────────────────────────────
 
-  /// Returns 0-100 indicating how well [landmarks] match the starting posture
-  /// for [exercise].  Used during the validation phase before rep-counting
-  /// begins.
-  static double calculatePostureMatchScore(
-    List<PoseLandmark> landmarks,
-    ExerciseType exercise,
-  ) {
-    if (landmarks.length < 33) return 0.0;
+  /// Angle ABC in degrees at vertex [b], from vectors B→A and B→C.
+  /// Returns null for degenerate or non-finite input.
+  static double? angle(Vec3 a, Vec3 b, Vec3 c) {
+    final ba = a - b;
+    final bc = c - b;
+    final mag = ba.length * bc.length;
+    if (!mag.isFinite || mag < 1e-9) return null;
+    final cos = (ba.dot(bc) / mag).clamp(-1.0, 1.0);
+    final deg = math.acos(cos) * _radToDeg;
+    return deg.isFinite ? deg : null;
+  }
 
-    switch (exercise) {
-      case ExerciseType.squat:
-        return _squatStartScore(landmarks);
-      case ExerciseType.pushup:
-        return _pushupStartScore(landmarks);
-      case ExerciseType.bicepCurl:
-        return _bicepCurlStartScore(landmarks);
-      case ExerciseType.lunge:
-        return _lungeStartScore(landmarks);
+  /// Joint angle at [b] using world landmarks; null if any point is unreliable.
+  static double? jointAngle(PoseFrame f, int a, int b, int c) {
+    if (!reliable(f, [a, b, c])) return null;
+    return angle(world(f, a), world(f, b), world(f, c));
+  }
+
+  static double? kneeAngle(PoseFrame f, {required bool left}) => left
+      ? jointAngle(f, L.LEFT_HIP, L.LEFT_KNEE, L.LEFT_ANKLE)
+      : jointAngle(f, L.RIGHT_HIP, L.RIGHT_KNEE, L.RIGHT_ANKLE);
+
+  static double? hipAngle(PoseFrame f, {required bool left}) => left
+      ? jointAngle(f, L.LEFT_SHOULDER, L.LEFT_HIP, L.LEFT_KNEE)
+      : jointAngle(f, L.RIGHT_SHOULDER, L.RIGHT_HIP, L.RIGHT_KNEE);
+
+  static double? elbowAngle(PoseFrame f, {required bool left}) => left
+      ? jointAngle(f, L.LEFT_SHOULDER, L.LEFT_ELBOW, L.LEFT_WRIST)
+      : jointAngle(f, L.RIGHT_SHOULDER, L.RIGHT_ELBOW, L.RIGHT_WRIST);
+
+  /// Upper-arm angle relative to the torso (elbow–shoulder–hip).
+  static double? shoulderAngle(PoseFrame f, {required bool left}) => left
+      ? jointAngle(f, L.LEFT_ELBOW, L.LEFT_SHOULDER, L.LEFT_HIP)
+      : jointAngle(f, L.RIGHT_ELBOW, L.RIGHT_SHOULDER, L.RIGHT_HIP);
+
+  /// Straightness of the body line shoulder–hip–ankle (180 = straight).
+  static double? bodyLineAngle(PoseFrame f, {required bool left}) => left
+      ? jointAngle(f, L.LEFT_SHOULDER, L.LEFT_HIP, L.LEFT_ANKLE)
+      : jointAngle(f, L.RIGHT_SHOULDER, L.RIGHT_HIP, L.RIGHT_ANKLE);
+
+  /// Forward/backward torso lean from vertical in degrees (0 = upright),
+  /// measured in image space (assumes the phone is held upright).
+  static double? torsoLean(PoseFrame f) {
+    const idx = [L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_HIP, L.RIGHT_HIP];
+    Vec3 sh, hp;
+    if (reliable(f, idx)) {
+      sh = midpoint(image(f, L.LEFT_SHOULDER), image(f, L.RIGHT_SHOULDER));
+      hp = midpoint(image(f, L.LEFT_HIP), image(f, L.RIGHT_HIP));
+    } else if (reliable(f, const [L.LEFT_SHOULDER, L.LEFT_HIP])) {
+      sh = image(f, L.LEFT_SHOULDER);
+      hp = image(f, L.LEFT_HIP);
+    } else if (reliable(f, const [L.RIGHT_SHOULDER, L.RIGHT_HIP])) {
+      sh = image(f, L.RIGHT_SHOULDER);
+      hp = image(f, L.RIGHT_HIP);
+    } else {
+      return null;
     }
+    final up = Vec3(sh.x - hp.x, sh.y - hp.y, 0);
+    final len = up.length;
+    if (len < 1e-6) return null;
+    // Image y grows downwards, so "up" is negative y.
+    return math.acos((-up.y / len).clamp(-1.0, 1.0)) * _radToDeg;
   }
 
-  // Standing upright: both knee angles > 160° and both hip angles > 150°.
-  static double _squatStartScore(List<PoseLandmark> landmarks) {
-    final scores = <double>[];
+  /// Upper-arm elevation in image space: 0 = hanging straight down, 90 =
+  /// horizontal, 180 = straight up. Needs only shoulder and elbow, so it works
+  /// when the hips are out of frame (e.g. seated upper-body exercises).
+  static double? upperArmElevation(PoseFrame f, {required bool left}) {
+    final s = left ? L.LEFT_SHOULDER : L.RIGHT_SHOULDER;
+    final e = left ? L.LEFT_ELBOW : L.RIGHT_ELBOW;
+    if (!reliable(f, [s, e])) return null;
+    final d = image(f, e) - image(f, s);
+    final len = math.sqrt(d.x * d.x + d.y * d.y);
+    if (len < 1e-6) return null;
+    return math.acos((d.y / len).clamp(-1.0, 1.0)) * _radToDeg;
+  }
 
-    for (final isLeft in [true, false]) {
-      final knee = getKneeAngle(landmarks, isLeft);
-      final hip = getHipAngle(landmarks, isLeft);
-      if (knee != null) {
-        scores.add((knee / 160.0 * 100.0).clamp(0.0, 100.0));
-      }
-      if (hip != null) {
-        scores.add((hip / 150.0 * 100.0).clamp(0.0, 100.0));
-      }
+  /// Signed sideways torso tilt in image space (front view), degrees.
+  /// Positive = shoulders shifted toward image +x relative to the hips.
+  static double? lateralLean(PoseFrame f) {
+    const idx = [L.LEFT_SHOULDER, L.RIGHT_SHOULDER, L.LEFT_HIP, L.RIGHT_HIP];
+    if (!reliable(f, idx)) return null;
+    final sh = midpoint(image(f, L.LEFT_SHOULDER), image(f, L.RIGHT_SHOULDER));
+    final hp = midpoint(image(f, L.LEFT_HIP), image(f, L.RIGHT_HIP));
+    final dx = sh.x - hp.x, dy = hp.y - sh.y;
+    if (dy.abs() < 1e-6 && dx.abs() < 1e-6) return null;
+    return math.atan2(dx, dy) * _radToDeg;
+  }
+
+  /// Angle of segment a→b from the image horizontal, 0..90 degrees.
+  static double? segmentTiltFromHorizontal(PoseFrame f, int a, int b) {
+    if (!reliable(f, [a, b])) return null;
+    final d = image(f, b) - image(f, a);
+    final len = math.sqrt(d.x * d.x + d.y * d.y);
+    if (len < 1e-6) return null;
+    return math.asin((d.y.abs() / len).clamp(0.0, 1.0)) * _radToDeg;
+  }
+
+  /// Signed perpendicular offset of [p] from the line a→c in image space,
+  /// normalised by the line length. Positive = below the line (larger y).
+  static double? offsetFromLine(PoseFrame f, int a, int p, int c) {
+    if (!reliable(f, [a, p, c])) return null;
+    final va = image(f, a), vp = image(f, p), vc = image(f, c);
+    final dx = vc.x - va.x, dy = vc.y - va.y;
+    final len = math.sqrt(dx * dx + dy * dy);
+    if (len < 1e-6) return null;
+    // y-value of the line at p.x vs actual p.y, scaled by segment length.
+    final cross = (dx * (vp.y - va.y) - dy * (vp.x - va.x)) / len;
+    // Orient so that positive means "p lies below the line" in image space.
+    final sign = dx >= 0 ? 1.0 : -1.0;
+    return sign * cross / len;
+  }
+
+  /// Horizontal (x) distance between two landmarks in world space (metres).
+  static double? horizontalDistance(PoseFrame f, int a, int b) {
+    if (!reliable(f, [a, b])) return null;
+    return (world(f, a).x - world(f, b).x).abs();
+  }
+
+  static double? distance(PoseFrame f, int a, int b) {
+    if (!reliable(f, [a, b])) return null;
+    return (world(f, a) - world(f, b)).length;
+  }
+
+  // ─── Scoring helpers ─────────────────────────────────────────────────────
+
+  /// Linear score: 100 at [good] (or beyond it), 0 at [bad] (or beyond it).
+  /// Works in either direction (good > bad or good < bad).
+  static double ramp(double value, {required double good, required double bad}) {
+    if (good == bad) return value == good ? 100 : 0;
+    final t = (value - bad) / (good - bad);
+    return (t.clamp(0.0, 1.0)) * 100.0;
+  }
+
+  /// 100 while [value] is inside [lo]..[hi], falling linearly to 0 at [tol]
+  /// degrees (or units) outside the band.
+  static double band(double value, double lo, double hi, double tol) {
+    if (value >= lo && value <= hi) return 100;
+    final dist = value < lo ? lo - value : value - hi;
+    return ((1 - dist / tol).clamp(0.0, 1.0)) * 100;
+  }
+
+  /// Weighted mean of (score, weight) pairs, ignoring null scores. Null when
+  /// nothing could be assessed.
+  static double? weightedMean(Iterable<(double?, double)> parts) {
+    var sum = 0.0, w = 0.0;
+    for (final (score, weight) in parts) {
+      if (score == null || !score.isFinite) continue;
+      sum += score * weight;
+      w += weight;
     }
+    return w > 0 ? sum / w : null;
+  }
+}
 
-    if (scores.isEmpty) return 0.0;
-    return scores.reduce((a, b) => a + b) / scores.length;
+/// Exponential moving average per named signal. Resets a signal if no sample
+/// arrived for [resetAfterMs] (e.g. after occlusion), so stale values never
+/// leak into new measurements.
+class EmaSmoother {
+  EmaSmoother({this.alpha = 0.5, this.resetAfterMs = 500});
+
+  final double alpha;
+  final int resetAfterMs;
+  final Map<String, double> _value = {};
+  final Map<String, int> _lastTs = {};
+
+  double? smooth(String key, double? sample, int ts) {
+    if (sample == null || !sample.isFinite) return null;
+    final prev = _value[key];
+    final last = _lastTs[key];
+    final fresh = prev == null || last == null || ts - last > resetAfterMs;
+    final v = fresh ? sample : prev + alpha * (sample - prev);
+    _value[key] = v;
+    _lastTs[key] = ts;
+    return v;
   }
 
-  // Plank: both elbows > 150° (arms extended), body alignment > 70.
-  static double _pushupStartScore(List<PoseLandmark> landmarks) {
-    final alignScore = getBodyAlignmentScore(landmarks);
-    final scores = <double>[alignScore];
-
-    for (final isLeft in [true, false]) {
-      final elbow = getElbowAngle(landmarks, isLeft);
-      if (elbow != null) {
-        scores.add((elbow / 160.0 * 100.0).clamp(0.0, 100.0));
-      }
-    }
-
-    return scores.reduce((a, b) => a + b) / scores.length;
-  }
-
-  // Standing with arms at sides: both elbows > 150°.
-  static double _bicepCurlStartScore(List<PoseLandmark> landmarks) {
-    final scores = <double>[];
-
-    for (final isLeft in [true, false]) {
-      final elbow = getElbowAngle(landmarks, isLeft);
-      if (elbow != null) {
-        scores.add((elbow / 150.0 * 100.0).clamp(0.0, 100.0));
-      }
-    }
-
-    if (scores.isEmpty) return 0.0;
-    return scores.reduce((a, b) => a + b) / scores.length;
-  }
-
-  // Standing upright (same as squat start).
-  static double _lungeStartScore(List<PoseLandmark> landmarks) =>
-      _squatStartScore(landmarks);
-
-  // ─── Angle smoothing ──────────────────────────────────────────────────────
-
-  /// Applies a simple moving-average filter to [newAngle] using [history].
-  ///
-  /// Appends [newAngle] to [history], trims to [windowSize], and returns the
-  /// average.  Mutates [history] in-place.
-  static double smoothAngle(
-    double newAngle,
-    List<double> history, {
-    int windowSize = 5,
-  }) {
-    history.add(newAngle);
-    if (history.length > windowSize) {
-      history.removeAt(0);
-    }
-    final sum = history.fold<double>(0.0, (acc, v) => acc + v);
-    return sum / history.length;
-  }
-
-  // ─── Utility helpers ──────────────────────────────────────────────────────
-
-  /// Linear interpolation between [a] and [b] by factor [t] ∈ [0, 1].
-  static double lerp(double a, double b, double t) => a + (b - a) * t.clamp(0.0, 1.0);
-
-  /// Maps [value] from [inMin..inMax] to [outMin..outMax], clamped.
-  static double mapRange(
-    double value,
-    double inMin,
-    double inMax,
-    double outMin,
-    double outMax,
-  ) {
-    if (inMax == inMin) return outMin;
-    final t = (value - inMin) / (inMax - inMin);
-    return lerp(outMin, outMax, t);
-  }
-
-  /// Euclidean distance between two landmarks in 3-D space (normalised units).
-  static double distance3D(PoseLandmark a, PoseLandmark b) {
-    final dx = a.x - b.x;
-    final dy = a.y - b.y;
-    final dz = a.z - b.z;
-    return math.sqrt(dx * dx + dy * dy + dz * dz);
+  void reset() {
+    _value.clear();
+    _lastTs.clear();
   }
 }

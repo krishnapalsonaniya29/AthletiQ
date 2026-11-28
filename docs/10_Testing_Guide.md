@@ -47,3 +47,27 @@ flutter test
 | **Rep Counting** | Perform 3 complete squats | Rep counter increments to 3 with dynamic form feedback |
 | **Workout Summary** | Reach target reps | Summary screen displays completed reps, accuracy %, score |
 | **History & Analytics** | Open History & Progress tabs | New session appears grouped under today's date |
+
+---
+
+## Live AI Workout — Automated Tests
+
+`cd frontend && flutter test test/biomechanics_test.dart test/test/`
+
+These use synthetic, geometrically constructed poses with known joint angles (test fixtures only) to verify: angle maths, reliability gating, EMA smoothing, the rep state machine (single count per rep, shallow reps rejected, threshold jitter ignored, bottom bounces not double-counted, too-fast reps rejected), posture validation (1 s hold at ≥ 75 %), occlusion handling, completion at the target, and that form accuracy drops for knee valgus.
+
+## Live AI Workout — Physical Device Checklist
+
+Camera and MediaPipe behaviour must be verified on a **physical Android device** (`flutter run` with USB debugging):
+
+1. Exercise catalogue → Squats → choose 10 reps → **Start Exercise**.
+2. Grant camera permission → live front-camera preview appears ("Camera live").
+3. Stand back until the full body is visible → skeleton appears and follows your movement; joints green, low-confidence joints yellow/red.
+4. Stand straight → posture card reaches ≥ 75 % and holds for 1 s → "Tracking reps".
+5. One full squat → counter shows `01 / 10` exactly once. A half squat shows "Improve squat depth" and is not counted.
+6. Let knees cave in → "Your knees are moving inward", knees drawn red, form accuracy drops.
+7. Pause → nothing counts; Resume → posture re-check, count continues.
+8. Reach the target → summary screen → "Session saved to your history" → session visible in History and in PostgreSQL (`workout_sessions`, `session_metrics`, `session_feedback`).
+9. End early → confirmation dialog → summary shows "Workout Ended Early", saved as `interrupted`.
+10. Repeat for the other exercises. Easiest to demo: Arm Raises, Lateral Raises, Side Bends and Elbow Circles (seated) — upper body only, no floor work. Side-on exercises (Push-Ups, Pike Push-Ups, Mountain Climbers, Sit-Ups, Glute Bridges, Leg Raises): phone in landscape on the floor 1.5–2 m to your side. Front-facing (Squats, Lunges, Jumping Jacks, High Knees): phone upright 2–3 m in front.
+11. During the posture check, verify the white reference outline is drawn over your body and the "HOW TO" card animates one repetition.

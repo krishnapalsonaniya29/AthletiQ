@@ -1,11 +1,20 @@
 // AthletIQ - Prisma Database Seed Script
-// Seeds initial exercise data into PostgreSQL
+// Seeds the exercise catalogue into PostgreSQL.
+//
+// The catalogue is the AI-tracked exercises. All are rep-countable and
+// bodyweight-only (elbow circles use a chair, incline push-ups a raised surface). Re-running the seed is safe:
+//   * exercises are upserted by datasetId; existing gifPath / imagePath values
+//     (demo media added manually) are never overwritten;
+//   * retired exercises are deleted only if no workout session references them
+//     (a JSON backup is written first); otherwise they are kept as
+//     catalogue-only (isSupported = false) so workout history stays intact.
 
+const fs = require("fs");
+const path = require("path");
 const { PrismaClient } = require("@prisma/client");
 const prisma = new PrismaClient();
 
-// Initial 4 AI-supported exercises (MVP)
-const aiSupportedExercises = [
+const exercises = [
   {
     datasetId: "squat-001",
     name: "Squats",
@@ -23,7 +32,6 @@ const aiSupportedExercises = [
       "Press through your heels to return to the starting position.",
       "Keep your knees aligned with your toes throughout.",
     ],
-    isSupported: true,
     difficulty: "beginner",
   },
   {
@@ -43,27 +51,6 @@ const aiSupportedExercises = [
       "Push back up until arms are fully extended.",
       "Avoid letting your hips sag or rise during the movement.",
     ],
-    isSupported: true,
-    difficulty: "beginner",
-  },
-  {
-    datasetId: "bicep-curl-001",
-    name: "Bicep Curls",
-    category: "strength",
-    bodyPart: "upper arms",
-    targetMuscles: ["biceps brachii", "brachialis", "brachioradialis"],
-    equipment: "dumbbell",
-    description:
-      "An isolation exercise targeting the biceps for arm strength and definition.",
-    instructions: [
-      "Stand or sit with a dumbbell in each hand, arms fully extended.",
-      "Keep your upper arms stationary and close to your torso.",
-      "Curl the weights upward while contracting the biceps.",
-      "Continue curling until the dumbbells are at shoulder level.",
-      "Slowly lower the weights back to the starting position.",
-      "Avoid swinging your body or using momentum.",
-    ],
-    isSupported: true,
     difficulty: "beginner",
   },
   {
@@ -84,29 +71,23 @@ const aiSupportedExercises = [
       "Push through your front heel to return to starting position.",
       "Alternate legs with each repetition.",
     ],
-    isSupported: true,
     difficulty: "beginner",
   },
-];
-
-// Additional catalogue exercises (not AI-supported)
-const additionalExercises = [
   {
-    datasetId: "plank-001",
-    name: "Plank",
+    datasetId: "cross-armed-sit-up-001",
+    name: "Cross-Armed Sit-Ups",
     category: "strength",
     bodyPart: "waist",
-    targetMuscles: ["core", "transverse abdominis", "obliques"],
+    targetMuscles: ["rectus abdominis", "obliques", "hip flexors"],
     equipment: "body weight",
-    description:
-      "An isometric core exercise that builds stability and endurance.",
+    description: "A core exercise that strengthens the abdominals through a full trunk curl.",
     instructions: [
-      "Start in a forearm plank position.",
-      "Keep your body in a straight line from head to heels.",
-      "Engage your core and hold the position.",
-      "Do not let your hips sag or rise.",
+      "Lie on your back with knees bent and feet flat on the floor.",
+      "Cross your arms over your chest.",
+      "Engage your abs and curl your upper body up toward your knees.",
+      "Pause briefly at the top.",
+      "Lower your back slowly to the floor.",
     ],
-    isSupported: false,
     difficulty: "beginner",
   },
   {
@@ -116,91 +97,287 @@ const additionalExercises = [
     bodyPart: "waist",
     targetMuscles: ["core", "shoulders", "hip flexors"],
     equipment: "body weight",
-    description: "A dynamic full-body cardio exercise.",
+    description: "A dynamic full-body cardio exercise performed from a high plank.",
     instructions: [
-      "Start in a high plank position.",
+      "Start in a high plank position, hands under shoulders.",
       "Drive one knee toward your chest.",
-      "Quickly switch legs.",
-      "Maintain a strong plank position throughout.",
+      "Return it and drive the other knee in.",
+      "Keep your hips level and arms straight throughout.",
+      "Each knee drive counts as one repetition.",
     ],
-    isSupported: false,
     difficulty: "intermediate",
   },
   {
-    datasetId: "cross-armed-sit-up-001",
-    name: "cross-armed sit-up",
+    datasetId: "jumping-jack-001",
+    name: "Jumping Jacks",
     category: "cardio",
-    bodyPart: "cardiovascular system",
-    targetMuscles: ["abdominals"],
+    bodyPart: "full body",
+    targetMuscles: ["deltoids", "calves", "hip abductors", "cardiovascular system"],
     equipment: "body weight",
-    description: "A classic cardiovascular exercise.",
+    description: "A classic full-body cardio exercise that raises the heart rate and warms up the body.",
     instructions: [
-      "Lie flat on your back with your knees bent and feet flat on the ground. Cross your arms over your chest. Engaging your abs, lift your upper body off the ground towards your knees. Pause for a moment at the top, then slowly lower your upper body back down to the starting position. Repeat for the desired number of repetitions.",
+      "Stand tall with feet together and arms by your sides.",
+      "Jump your feet out wide while raising your arms overhead.",
+      "Jump back to the starting position, lowering your arms.",
+      "Keep your arms straight and land softly.",
     ],
-    isSupported: false,
     difficulty: "beginner",
   },
   {
-    datasetId: "tricep-dip-001",
-    name: "Tricep Dips",
+    datasetId: "glute-bridge-001",
+    name: "Glute Bridges",
     category: "strength",
-    bodyPart: "upper arms",
-    targetMuscles: ["triceps", "anterior deltoids"],
+    bodyPart: "upper legs",
+    targetMuscles: ["glutes", "hamstrings", "lower back", "core"],
     equipment: "body weight",
-    description: "An upper-body exercise targeting the triceps.",
+    description: "A hip-extension exercise that strengthens the glutes and posterior chain.",
     instructions: [
-      "Sit on the edge of a stable chair.",
-      "Place hands beside your hips.",
-      "Slide off the edge and lower your body.",
-      "Push back up until arms are extended.",
+      "Lie on your back with knees bent and feet flat, hip-width apart.",
+      "Place your arms by your sides, palms down.",
+      "Drive through your heels to lift your hips until knees, hips and shoulders form a straight line.",
+      "Squeeze your glutes at the top.",
+      "Lower your hips slowly back to the floor.",
     ],
-    isSupported: false,
     difficulty: "beginner",
   },
   {
-    datasetId: "shoulder-press-001",
-    name: "Shoulder Press",
+    datasetId: "pike-pushup-001",
+    name: "Pike Push-Ups",
     category: "strength",
     bodyPart: "shoulders",
-    targetMuscles: ["deltoids", "triceps", "trapezius"],
-    equipment: "dumbbell",
-    description: "A compound overhead pressing movement.",
+    targetMuscles: ["deltoids", "triceps", "upper chest", "core"],
+    equipment: "body weight",
+    description: "A bodyweight overhead-press variation that targets the shoulders.",
     instructions: [
-      "Hold dumbbells at shoulder height with palms forward.",
-      "Press the weights directly overhead.",
-      "Lower back to shoulder level in a controlled manner.",
+      "Start in a push-up position, then walk your feet in and lift your hips into an inverted V.",
+      "Keep your legs and arms straight.",
+      "Bend your elbows to lower the top of your head toward the floor.",
+      "Press back up until your arms are straight.",
+      "Keep your hips high throughout.",
     ],
-    isSupported: false,
     difficulty: "intermediate",
   },
   {
-    datasetId: "deadlift-001",
-    name: "Deadlift",
+    datasetId: "high-knees-001",
+    name: "High Knees",
+    category: "cardio",
+    bodyPart: "upper legs",
+    targetMuscles: ["hip flexors", "quadriceps", "calves", "core"],
+    equipment: "body weight",
+    description: "A running-in-place cardio drill that drives the knees up to hip height.",
+    instructions: [
+      "Stand tall facing forward, feet hip-width apart.",
+      "Drive one knee up to hip height.",
+      "Lower it and immediately drive the other knee up.",
+      "Stay tall and pump your arms.",
+      "Each knee raise counts as one repetition.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "leg-raise-001",
+    name: "Leg Raises",
+    category: "strength",
+    bodyPart: "waist",
+    targetMuscles: ["lower abdominals", "hip flexors"],
+    equipment: "body weight",
+    description: "A lying core exercise that targets the lower abdominals.",
+    instructions: [
+      "Lie flat on your back with legs straight and arms by your sides.",
+      "Keeping your legs straight and together, raise them until they point toward the ceiling.",
+      "Lower them slowly until they are just above the floor.",
+      "Do not let your lower back arch off the floor.",
+    ],
+    difficulty: "beginner",
+  },
+  // ── Simple, demo-friendly additions ──────────────────────────────────────
+  {
+    datasetId: "arm-raise-001",
+    name: "Arm Raises",
+    category: "mobility",
+    bodyPart: "shoulders",
+    targetMuscles: ["deltoids", "trapezius"],
+    equipment: "body weight",
+    description: "A simple shoulder mobility exercise: raise both arms from your sides to overhead. Can be done standing or seated.",
+    instructions: [
+      "Stand (or sit) tall facing forward, arms relaxed by your sides.",
+      "Keeping your arms straight, raise them out and up until they are overhead.",
+      "Pause briefly at the top.",
+      "Lower your arms slowly back to your sides.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "lateral-raise-001",
+    name: "Lateral Raises",
+    category: "strength",
+    bodyPart: "shoulders",
+    targetMuscles: ["lateral deltoids", "supraspinatus"],
+    equipment: "body weight",
+    description: "Raise both arms out to the sides up to shoulder height (a bodyweight T-raise).",
+    instructions: [
+      "Stand tall facing forward, arms by your sides.",
+      "With straight arms, raise them out to the sides until they reach shoulder height.",
+      "Hold for a moment, keeping your shoulders relaxed.",
+      "Lower slowly back to your sides.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "side-bend-001",
+    name: "Side Bends",
+    category: "mobility",
+    bodyPart: "waist",
+    targetMuscles: ["obliques", "quadratus lumborum"],
+    equipment: "body weight",
+    description: "A standing sideways bend that stretches and strengthens the obliques. Each bend (left or right) counts as one rep.",
+    instructions: [
+      "Stand tall with feet hip-width apart, arms by your sides.",
+      "Bend sideways at the waist, sliding one hand down your leg.",
+      "Return to upright.",
+      "Repeat to the other side.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "sumo-squat-001",
+    name: "Sumo Squats",
+    category: "strength",
+    bodyPart: "upper legs",
+    targetMuscles: ["adductors", "glutes", "quadriceps"],
+    equipment: "body weight",
+    description: "A wide-stance squat that targets the inner thighs and glutes.",
+    instructions: [
+      "Stand with feet wider than shoulder-width, toes turned out.",
+      "Clasp your hands at your chest.",
+      "Squat down, pushing your knees out over your toes.",
+      "Keep your chest up and drive back up to standing.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "good-morning-001",
+    name: "Good Mornings",
     category: "strength",
     bodyPart: "back",
-    targetMuscles: ["hamstrings", "glutes", "erector spinae", "traps"],
-    equipment: "barbell",
-    description: "A fundamental compound lift for posterior chain strength.",
+    targetMuscles: ["hamstrings", "glutes", "erector spinae"],
+    equipment: "body weight",
+    description: "A bodyweight hip hinge that strengthens the hamstrings and lower back.",
     instructions: [
-      "Stand with the barbell over your mid-foot.",
-      "Hinge at the hips and grip the bar.",
-      "Drive through your heels and extend your hips.",
-      "Lower the bar under control.",
+      "Stand side-on to the camera, feet hip-width apart, hands on your chest or behind your head.",
+      "With a soft bend in the knees, push your hips back and lean your chest forward.",
+      "Keep your back flat; go until your torso is close to horizontal.",
+      "Squeeze your glutes to return to standing.",
     ],
-    isSupported: false,
+    difficulty: "beginner",
+  },
+  // ── Requested additions ──────────────────────────────────────────────────
+  {
+    datasetId: "elbow-circle-001",
+    name: "Elbow Circles (Seated)",
+    category: "mobility",
+    bodyPart: "shoulders",
+    targetMuscles: ["deltoids", "rotator cuff", "trapezius"],
+    equipment: "chair",
+    description: "A seated shoulder-mobility drill: with fingertips on your shoulders, draw big circles with your elbows.",
+    instructions: [
+      "Sit tall on a chair facing the camera.",
+      "Place your fingertips on your shoulders, elbows down by your sides.",
+      "Circle your elbows forward, up to shoulder height, back and down.",
+      "Each full circle counts as one rep. Keep both elbows moving together.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "squat-overhead-reach-001",
+    name: "Squat to Overhead Reach",
+    category: "strength",
+    bodyPart: "upper legs",
+    targetMuscles: ["quadriceps", "glutes", "deltoids", "core"],
+    equipment: "body weight",
+    description: "A squat that finishes with a full overhead reach, combining leg strength and shoulder mobility.",
+    instructions: [
+      "Stand tall, feet shoulder-width apart.",
+      "Squat down, keeping your chest up.",
+      "Drive up to standing and reach both arms overhead.",
+      "Lower your arms as you begin the next squat.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "incline-pushup-001",
+    name: "Incline Push-Ups",
+    category: "strength",
+    bodyPart: "chest",
+    targetMuscles: ["pectorals", "triceps", "anterior deltoids"],
+    equipment: "bench or chair",
+    description: "An easier push-up variation with the hands on a raised surface (bench, sturdy chair, table or box).",
+    instructions: [
+      "Place your hands on a raised surface, slightly wider than your shoulders.",
+      "Walk your feet back until your body forms a straight line.",
+      "Lower your chest toward the surface by bending your elbows.",
+      "Push back up until your arms are straight.",
+    ],
+    difficulty: "beginner",
+  },
+  {
+    datasetId: "diamond-pushup-001",
+    name: "Diamond Push-Ups",
+    category: "strength",
+    bodyPart: "upper arms",
+    targetMuscles: ["triceps", "pectorals", "anterior deltoids"],
+    equipment: "body weight",
+    description: "A triceps-focused push-up with the hands together under the chest.",
+    instructions: [
+      "Start in a high plank with your hands together under your chest (index fingers and thumbs forming a diamond).",
+      "Keep your body in a straight line.",
+      "Lower your chest toward your hands, elbows close to your body.",
+      "Push back up until your arms are straight.",
+    ],
     difficulty: "intermediate",
   },
+].map((e) => ({ ...e, isSupported: true }));
+
+// Exercises removed from the catalogue (equipment needed or not rep-based).
+const retiredDatasetIds = [
+  "bicep-curl-001", // dumbbells
+  "shoulder-press-001", // dumbbells
+  "deadlift-001", // barbell
+  "tricep-dip-001", // needs a bench/chair
+  "plank-001", // timed hold, no repetitions
 ];
+
+async function retireExercises() {
+  const retired = await prisma.exercise.findMany({
+    where: { datasetId: { in: retiredDatasetIds } },
+    include: { _count: { select: { workoutSessions: true } } },
+  });
+  if (retired.length === 0) return;
+
+  const toDelete = retired.filter((e) => e._count.workoutSessions === 0);
+  const toKeep = retired.filter((e) => e._count.workoutSessions > 0);
+
+  if (toDelete.length > 0) {
+    const dir = path.join(__dirname, "backups");
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `retired_exercises_${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    fs.writeFileSync(file, JSON.stringify(toDelete.map(({ _count, ...e }) => e), null, 2));
+    await prisma.exercise.deleteMany({ where: { id: { in: toDelete.map((e) => e.id) } } });
+    console.log(`  🗑️  Removed ${toDelete.map((e) => e.name).join(", ")} (backup: ${path.relative(process.cwd(), file)})`);
+  }
+  for (const e of toKeep) {
+    await prisma.exercise.update({ where: { id: e.id }, data: { isSupported: false } });
+    console.log(`  📦 Kept ${e.name} as catalogue-only (${e._count.workoutSessions} saved session(s) reference it)`);
+  }
+}
 
 async function main() {
   console.log("🌱 Starting AthletIQ database seed...");
 
-  // Seed all exercises
-  const allExercises = [...aiSupportedExercises, ...additionalExercises];
-
-  for (const exercise of allExercises) {
+  for (const exercise of exercises) {
     await prisma.exercise.upsert({
       where: { datasetId: exercise.datasetId },
+      // gifPath / imagePath are intentionally not touched on update.
       update: {
         name: exercise.name,
         category: exercise.category,
@@ -217,10 +394,10 @@ async function main() {
     console.log(`  ✅ Seeded: ${exercise.name}`);
   }
 
+  await retireExercises();
+
   console.log(`\n✨ Database seeded successfully!`);
-  console.log(`   ${aiSupportedExercises.length} AI-supported exercises`);
-  console.log(`   ${additionalExercises.length} catalogue-only exercises`);
-  console.log(`   ${allExercises.length} total exercises\n`);
+  console.log(`   ${exercises.length} AI-tracked exercises\n`);
 }
 
 main()

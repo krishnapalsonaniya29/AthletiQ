@@ -5,6 +5,9 @@ import 'package:provider/provider.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../data/repositories/repositories.dart';
+import '../../biomechanics/exercise_config.dart';
+import '../../biomechanics/exercise_rules.dart';
+import '../../pose_detection/widgets/target_pose_painter.dart';
 import '../../providers.dart';
 
 class ExerciseDetailScreen extends StatelessWidget {
@@ -102,6 +105,8 @@ class ExerciseDetailScreen extends StatelessWidget {
             }
 
             final data = snapshot.data ?? exercise;
+            final type = exerciseTypeFromName(data['name']?.toString());
+            final rules = type == null ? null : ExerciseRules.forType(type);
             final gifUrl = _resolveMediaUrl(data['gifPath'] ?? data['gif_path']);
             final imageUrl =
                 _resolveMediaUrl(data['imagePath'] ?? data['image_path']);
@@ -111,11 +116,39 @@ class ExerciseDetailScreen extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (gifUrl == null && imageUrl == null)
+                  if (gifUrl == null && imageUrl == null && rules == null)
                     _mediaPlaceholder(
                       icon: Icons.ondemand_video,
                       label: 'No demo available yet',
                     ),
+                  // Animated stick-figure guide (same one used in the live
+                  // workout), showing the movement and the counted angle.
+                  if (rules != null) ...[
+                    const Text(
+                      'Movement Guide',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Center(
+                      child: SizedBox(
+                        width: 220,
+                        height: 250,
+                        child: TargetPoseDemo(
+                          poses: rules.poses,
+                          startLabel: rules.phaseLabels[0],
+                          peakLabel: rules.phaseLabels[2],
+                          angleLabel: rules.signalLabel,
+                          compact: false,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      rules.setupTip,
+                      style: const TextStyle(fontSize: 11, color: AppTheme.secondaryText),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
                   if (gifUrl != null) ...[
                     const Text(
                       'Animated Demonstration',

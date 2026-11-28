@@ -117,19 +117,43 @@ class WorkoutRepository {
     await prefs.setStringList(AppConstants.pendingWorkoutsKey, pending);
   }
 
+  static bool _syncing = false;
+
+  /// Uploads workouts saved while offline. Guarded so overlapping calls can't
+  /// submit the same workout twice; items added during a sync are preserved.
   Future<void> syncPendingWorkouts() async {
-    final prefs = await SharedPreferences.getInstance();
-    final pending = prefs.getStringList(AppConstants.pendingWorkoutsKey) ?? [];
-    final failed = <String>[];
-    for (final item in pending) {
-      try {
-        final data = jsonDecode(item) as Map<String, dynamic>;
-        await createWorkout(data);
-      } catch (_) {
-        failed.add(item);
+    if (_syncing) return;
+    _syncing = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final pending = prefs.getStringList(AppConstants.pendingWorkoutsKey) ?? [];
+      if (pending.isEmpty) return;
+      final uploaded = <String>{};
+      for (final item in pending) {
+        try {
+          final data = jsonDecode(item) as Map<String, dynamic>;
+          // Older app versions stored local times without an offset, which
+          // the backend rejects; normalise them to UTC.
+          for (final k in ['startedAt', 'completedAt']) {
+            final v = data[k];
+            if (v is String) {
+              final dt = DateTime.tryParse(v);
+              if (dt != null) data[k] = dt.toUtc().toIso8601String();
+            }
+          }
+          if (data['sessionStatus'] == 'pending_sync') data['sessionStatus'] = 'interrupted';
+          await createWorkout(data);
+          uploaded.add(item);
+        } catch (_) {
+          // Keep for the next attempt.
+        }
       }
+      final latest = prefs.getStringList(AppConstants.pendingWorkoutsKey) ?? [];
+      await prefs.setStringList(
+          AppConstants.pendingWorkoutsKey, latest.where((e) => !uploaded.contains(e)).toList());
+    } finally {
+      _syncing = false;
     }
-    await prefs.setStringList(AppConstants.pendingWorkoutsKey, failed);
   }
 }
 

@@ -1,6 +1,17 @@
 // lib/features/pose_detection/models/pose_landmark.dart
+// ignore_for_file: constant_identifier_names
 
-/// Represents a single body landmark detected by MediaPipe Pose Landmarker.
+import 'dart:typed_data';
+import 'dart:ui' show Size;
+
+/// A single body landmark detected by MediaPipe Pose Landmarker (BlazePose).
+///
+/// Two coordinate systems are carried:
+///  * [x], [y], [z] – normalised image coordinates in the *upright, un-mirrored*
+///    analysis frame (0..1). Used for drawing and for in-frame checks.
+///  * [wx], [wy], [wz] – MediaPipe world coordinates in metres, origin at the
+///    hip centre. Used for joint angles because they are not distorted by the
+///    image aspect ratio.
 class PoseLandmark {
   final int index;
   final double x;
@@ -8,6 +19,9 @@ class PoseLandmark {
   final double z;
   final double visibility;
   final double presence;
+  final double wx;
+  final double wy;
+  final double wz;
 
   const PoseLandmark({
     required this.index,
@@ -16,9 +30,12 @@ class PoseLandmark {
     required this.z,
     required this.visibility,
     this.presence = 1.0,
+    this.wx = 0,
+    this.wy = 0,
+    this.wz = 0,
   });
 
-  // ─── MediaPipe landmark index constants ───────────────────────────────────
+  // ─── MediaPipe landmark indices ───────────────────────────────────────────
   static const int NOSE = 0;
   static const int LEFT_EYE_INNER = 1;
   static const int LEFT_EYE = 2;
@@ -53,121 +70,94 @@ class PoseLandmark {
   static const int LEFT_FOOT_INDEX = 31;
   static const int RIGHT_FOOT_INDEX = 32;
 
-  // ─── Human-readable names for each index ─────────────────────────────────
-  static const Map<int, String> landmarkNames = {
-    0: 'Nose',
-    1: 'Left Eye Inner',
-    2: 'Left Eye',
-    3: 'Left Eye Outer',
-    4: 'Right Eye Inner',
-    5: 'Right Eye',
-    6: 'Right Eye Outer',
-    7: 'Left Ear',
-    8: 'Right Ear',
-    9: 'Mouth Left',
-    10: 'Mouth Right',
-    11: 'Left Shoulder',
-    12: 'Right Shoulder',
-    13: 'Left Elbow',
-    14: 'Right Elbow',
-    15: 'Left Wrist',
-    16: 'Right Wrist',
-    17: 'Left Pinky',
-    18: 'Right Pinky',
-    19: 'Left Index',
-    20: 'Right Index',
-    21: 'Left Thumb',
-    22: 'Right Thumb',
-    23: 'Left Hip',
-    24: 'Right Hip',
-    25: 'Left Knee',
-    26: 'Right Knee',
-    27: 'Left Ankle',
-    28: 'Right Ankle',
-    29: 'Left Heel',
-    30: 'Right Heel',
-    31: 'Left Foot Index',
-    32: 'Right Foot Index',
-  };
+  static const int count = 33;
 
-  // ─── Reliability ──────────────────────────────────────────────────────────
+  static const List<String> names = [
+    'Nose', 'Left Eye Inner', 'Left Eye', 'Left Eye Outer', 'Right Eye Inner',
+    'Right Eye', 'Right Eye Outer', 'Left Ear', 'Right Ear', 'Mouth Left',
+    'Mouth Right', 'Left Shoulder', 'Right Shoulder', 'Left Elbow',
+    'Right Elbow', 'Left Wrist', 'Right Wrist', 'Left Pinky', 'Right Pinky',
+    'Left Index', 'Right Index', 'Left Thumb', 'Right Thumb', 'Left Hip',
+    'Right Hip', 'Left Knee', 'Right Knee', 'Left Ankle', 'Right Ankle',
+    'Left Heel', 'Right Heel', 'Left Foot Index', 'Right Foot Index',
+  ];
 
-  /// Returns true when this landmark is considered reliably detected.
-  bool get isReliable => visibility > 0.5;
+  String get name => index < names.length ? names[index] : 'Landmark $index';
 
-  /// Returns true when both visibility AND presence scores are high.
-  bool get isHighConfidence => visibility > 0.7 && presence > 0.7;
+  /// Visibility threshold below which a landmark is treated as unobserved.
+  static double reliabilityThreshold = 0.5;
 
-  String get name => landmarkNames[index] ?? 'Landmark $index';
+  bool get isReliable => visibility >= reliabilityThreshold;
 
-  // ─── Serialisation ────────────────────────────────────────────────────────
-
-  factory PoseLandmark.fromJson(Map<dynamic, dynamic> json, int index) {
-    return PoseLandmark(
-      index: index,
-      x: (json['x'] as num).toDouble(),
-      y: (json['y'] as num).toDouble(),
-      z: (json['z'] as num).toDouble(),
-      visibility: (json['visibility'] as num?)?.toDouble() ?? 0.0,
-      presence: (json['presence'] as num?)?.toDouble() ?? 1.0,
-    );
-  }
-
-  Map<String, dynamic> toJson() => {
-        'index': index,
-        'x': x,
-        'y': y,
-        'z': z,
-        'visibility': visibility,
-        'presence': presence,
-      };
-
-  PoseLandmark copyWith({
-    int? index,
-    double? x,
-    double? y,
-    double? z,
-    double? visibility,
-    double? presence,
-  }) {
-    return PoseLandmark(
-      index: index ?? this.index,
-      x: x ?? this.x,
-      y: y ?? this.y,
-      z: z ?? this.z,
-      visibility: visibility ?? this.visibility,
-      presence: presence ?? this.presence,
-    );
-  }
+  /// True when the landmark lies inside the frame with a small margin.
+  bool get isInFrame => x >= 0.0 && x <= 1.0 && y >= 0.0 && y <= 1.0;
 
   @override
   String toString() =>
-      'PoseLandmark(index=$index, name=${name}, x=${x.toStringAsFixed(3)}, '
-      'y=${y.toStringAsFixed(3)}, z=${z.toStringAsFixed(3)}, '
-      'visibility=${visibility.toStringAsFixed(2)})';
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is PoseLandmark &&
-          runtimeType == other.runtimeType &&
-          index == other.index &&
-          x == other.x &&
-          y == other.y &&
-          z == other.z &&
-          visibility == other.visibility;
-
-  @override
-  int get hashCode =>
-      index.hashCode ^ x.hashCode ^ y.hashCode ^ z.hashCode ^ visibility.hashCode;
+      'PoseLandmark($name, x=${x.toStringAsFixed(3)}, y=${y.toStringAsFixed(3)}, '
+      'vis=${visibility.toStringAsFixed(2)})';
 }
 
-/// Parses a full list of 33 landmarks from the native channel payload.
-///
-/// [data] is expected to be a List of Maps, one per landmark, in index order.
-List<PoseLandmark> parseLandmarkList(List<dynamic> data) {
-  return List<PoseLandmark>.generate(
-    data.length,
-    (i) => PoseLandmark.fromJson(data[i] as Map<dynamic, dynamic>, i),
-  );
+/// One processed camera frame: 33 landmarks plus the geometry needed to map
+/// them onto the on-screen preview.
+class PoseFrame {
+  final List<PoseLandmark> landmarks;
+
+  /// Size of the upright analysis image the normalised coordinates refer to.
+  final Size imageSize;
+
+  /// True for the front camera: the preview is mirrored, so x must be flipped
+  /// when drawing.
+  final bool mirrored;
+
+  /// Monotonic frame timestamp from the native side (milliseconds).
+  final int timestampMs;
+
+  /// End-to-end latency from frame capture to result (milliseconds).
+  final int inferenceMs;
+
+  PoseFrame({
+    required this.landmarks,
+    required this.imageSize,
+    required this.mirrored,
+    required this.timestampMs,
+    required this.inferenceMs,
+  });
+
+  bool get hasPose => landmarks.length == PoseLandmark.count;
+
+  /// True when world (metric) landmarks were provided for this frame. Decided
+  /// per frame: an individual landmark may legitimately sit at the world
+  /// origin (the hip centre).
+  late final bool hasWorld = landmarks.any((l) => l.wx != 0 || l.wy != 0 || l.wz != 0);
+
+  PoseLandmark operator [](int i) => landmarks[i];
+}
+
+/// Parses the compact native payload: `landmarks` is a flat Float64List of
+/// [x, y, z, visibility, presence] × 33 and `worldLandmarks` is [x, y, z] × 33.
+List<PoseLandmark> parseLandmarkArrays(List<double> norm, List<double>? world) {
+  final n = norm.length ~/ 5;
+  final hasWorld = world != null && world.length >= n * 3;
+  return List<PoseLandmark>.generate(n, (i) {
+    final o = i * 5;
+    final w = i * 3;
+    return PoseLandmark(
+      index: i,
+      x: norm[o],
+      y: norm[o + 1],
+      z: norm[o + 2],
+      visibility: norm[o + 3],
+      presence: norm[o + 4],
+      wx: hasWorld ? world[w] : 0,
+      wy: hasWorld ? world[w + 1] : 0,
+      wz: hasWorld ? world[w + 2] : 0,
+    );
+  }, growable: false);
+}
+
+List<double> asDoubleList(dynamic v) {
+  if (v is Float64List) return v;
+  if (v is List) return v.map((e) => (e as num).toDouble()).toList();
+  return const [];
 }

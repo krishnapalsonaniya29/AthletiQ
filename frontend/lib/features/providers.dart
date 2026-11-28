@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../../data/models/models.dart';
 import '../../data/repositories/repositories.dart';
 import '../../core/services/api_service.dart';
+import 'biomechanics/exercise_analyzer.dart' show WorkoutAnalysisSummary;
 
 // ─── Auth Provider ─────────────────────────────────────────────────────────
 class AuthProvider extends ChangeNotifier {
@@ -201,6 +202,8 @@ class WorkoutConfigProvider extends ChangeNotifier {
 }
 
 // ─── Workout Provider ──────────────────────────────────────────────────────
+enum WorkoutSaveState { idle, saving, saved, pendingSync }
+
 class WorkoutProvider extends ChangeNotifier {
   final WorkoutRepository _repo = WorkoutRepository();
   Map<String, dynamic>? _currentExercise;
@@ -208,69 +211,109 @@ class WorkoutProvider extends ChangeNotifier {
   int _completedReps = 0;
   int _correctReps = 0;
   double _formAccuracy = 0;
-  List<String> _feedbackMessages = [];
-  String _currentPhase = 'initializing';
   bool _isActive = false;
   DateTime? _startedAt;
-  final List<Map<String, dynamic>> _metrics = [];
-  final List<Map<String, dynamic>> _feedback = [];
+  DateTime? _completedAt;
+  int? _activeDurationSeconds;
+  String _sessionStatus = 'active';
+  WorkoutAnalysisSummary? _summary;
+  Future<Map<String, dynamic>?>? _saveFuture;
+  WorkoutSaveState _saveState = WorkoutSaveState.idle;
 
   Map<String, dynamic>? get currentExercise => _currentExercise;
   int get targetReps => _targetReps;
   int get completedReps => _completedReps;
   int get correctReps => _correctReps;
+  int get incorrectReps => _completedReps - _correctReps;
   double get formAccuracy => _formAccuracy;
-  List<String> get feedbackMessages => _feedbackMessages;
-  String get currentPhase => _currentPhase;
   bool get isActive => _isActive;
   DateTime? get startedAt => _startedAt;
-  int get durationSeconds => _startedAt != null ? DateTime.now().difference(_startedAt!).inSeconds : 0;
+  String get sessionStatus => _sessionStatus;
+  WorkoutAnalysisSummary? get summary => _summary;
+  WorkoutSaveState get saveState => _saveState;
+
+  /// Active (unpaused) duration once finalised; live wall-clock time before that.
+  int get durationSeconds =>
+      _activeDurationSeconds ?? (_startedAt != null ? DateTime.now().difference(_startedAt!).inSeconds : 0);
   double get completionPercentage => _targetReps > 0 ? (_completedReps / _targetReps * 100).clamp(0, 100) : 0;
   bool get isComplete => _completedReps >= _targetReps;
 
   void startSession(Map<String, dynamic> exercise, int targetReps) {
-    _currentExercise = exercise; _targetReps = targetReps;
-    _completedReps = 0; _correctReps = 0; _formAccuracy = 0;
-    _feedbackMessages = []; _currentPhase = 'initializing';
-    _isActive = true; _startedAt = DateTime.now();
-    _metrics.clear(); _feedback.clear(); notifyListeners();
+    _currentExercise = exercise;
+    _targetReps = targetReps;
+    _completedReps = 0;
+    _correctReps = 0;
+    _formAccuracy = 0;
+    _isActive = true;
+    _startedAt = DateTime.now();
+    _completedAt = null;
+    _activeDurationSeconds = null;
+    _sessionStatus = 'active';
+    _summary = null;
+    _saveFuture = null;
+    _saveState = WorkoutSaveState.idle;
+    notifyListeners();
+    // Opportunistically upload sessions saved while offline.
+    _repo.syncPendingWorkouts().catchError((_) {});
   }
 
-  void addRep({bool isCorrect = true}) {
-    _completedReps++;
-    if (isCorrect) _correctReps++;
+  /// Freezes the measured results of the session. Only the first call counts.
+  void finalizeSession({
+    required WorkoutAnalysisSummary summary,
+    required int activeDurationSeconds,
+  }) {
+    if (!_isActive) return;
+    _isActive = false;
+    _summary = summary;
+    _completedReps = summary.completedReps;
+    _correctReps = summary.correctReps;
+    _formAccuracy = summary.averageFormAccuracy;
+    _activeDurationSeconds = activeDurationSeconds;
+    _completedAt = DateTime.now();
+    _sessionStatus = _completedReps >= _targetReps ? 'completed' : 'interrupted';
     notifyListeners();
   }
 
-  void updateFormAccuracy(double accuracy) { _formAccuracy = accuracy; notifyListeners(); }
-  void updateFeedback(List<String> messages) { _feedbackMessages = messages; notifyListeners(); }
-  void setPhase(String phase) { _currentPhase = phase; notifyListeners(); }
-
-  void addFeedback(String type, String message) {
-    _feedback.add({'feedbackType': type, 'feedbackMessage': message});
+  /// Submits the finalised session exactly once; repeated calls return the
+  /// same future. Falls back to local storage if the backend is unreachable.
+  Future<Map<String, dynamic>?> endSession() {
+    return _saveFuture ??= _submit();
   }
 
-  Future<Map<String, dynamic>?> endSession() async {
-    _isActive = false;
+  Future<Map<String, dynamic>?> _submit() async {
+    if (_isActive) {
+      // Defensive: a session ended without analysis data.
+      _isActive = false;
+      _completedAt = DateTime.now();
+      _activeDurationSeconds = durationSeconds;
+      _sessionStatus = 'interrupted';
+    }
     final sessionData = {
       'exerciseId': _currentExercise?['id'],
       'targetReps': _targetReps,
       'completedReps': _completedReps,
       'correctReps': _correctReps,
       'incorrectReps': _completedReps - _correctReps,
-      'averageFormAccuracy': _formAccuracy,
-      'durationSeconds': durationSeconds,
-      'startedAt': _startedAt?.toIso8601String(),
-      'completedAt': DateTime.now().toIso8601String(),
-      'sessionStatus': _completedReps >= _targetReps ? 'completed' : 'interrupted',
-      'metrics': _metrics,
-      'feedback': _feedback,
+      'averageFormAccuracy': double.parse(_formAccuracy.toStringAsFixed(1)),
+      'durationSeconds': _activeDurationSeconds ?? 0,
+      // Backend validates ISO-8601 with a UTC designator.
+      'startedAt': (_startedAt ?? DateTime.now()).toUtc().toIso8601String(),
+      'completedAt': (_completedAt ?? DateTime.now()).toUtc().toIso8601String(),
+      'sessionStatus': _sessionStatus == 'active' ? 'interrupted' : _sessionStatus,
+      'metrics': _summary?.toMetrics() ?? const [],
+      'feedback': _summary?.toFeedback() ?? const [],
     };
+    _saveState = WorkoutSaveState.saving;
     notifyListeners();
     try {
-      return await _repo.createWorkout(sessionData);
+      final saved = await _repo.createWorkout(sessionData);
+      _saveState = WorkoutSaveState.saved;
+      notifyListeners();
+      return saved;
     } catch (_) {
       await _repo.savePendingWorkout(sessionData);
+      _saveState = WorkoutSaveState.pendingSync;
+      notifyListeners();
       return sessionData;
     }
   }

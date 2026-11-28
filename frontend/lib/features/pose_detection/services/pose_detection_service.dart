@@ -1,164 +1,163 @@
 // lib/features/pose_detection/services/pose_detection_service.dart
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
 import '../models/pose_landmark.dart';
 
-/// Singleton service that bridges Flutter ↔ native Android pose-detection.
+/// Events produced by the native pose pipeline.
+sealed class PoseEvent {
+  const PoseEvent();
+}
+
+/// A frame in which a person was detected.
+class PoseDetected extends PoseEvent {
+  final PoseFrame frame;
+  const PoseDetected(this.frame);
+}
+
+/// A processed frame with no person in it.
+class NoPoseDetected extends PoseEvent {
+  final int timestampMs;
+  const NoPoseDetected(this.timestampMs);
+}
+
+/// A native-side error (frame conversion or MediaPipe failure).
+class PoseError extends PoseEvent {
+  final String message;
+  const PoseError(this.message);
+}
+
+/// Result of starting the camera.
+class CameraStartInfo {
+  final bool mirrored;
+  final String lensFacing;
+  const CameraStartInfo({required this.mirrored, required this.lensFacing});
+}
+
+/// MediaPipe confidence thresholds (passed to the native PoseLandmarker).
+class PoseDetectorConfig {
+  final double minDetectionConfidence;
+  final double minPresenceConfidence;
+  final double minTrackingConfidence;
+  final String lensFacing; // 'front' | 'back'
+
+  const PoseDetectorConfig({
+    this.minDetectionConfidence = 0.5,
+    this.minPresenceConfidence = 0.5,
+    this.minTrackingConfidence = 0.5,
+    this.lensFacing = 'front',
+  });
+}
+
+/// Bridge to the native CameraX + MediaPipe pipeline (see
+/// android/.../PoseCameraController.kt).
 ///
-/// Communication uses two channels:
-///   • MethodChannel  "com.athletiq/pose_control"   – start / stop / configure
-///   • EventChannel   "com.athletiq/pose_landmarks"  – streaming landmark data
+///   MethodChannel "com.athletiq/pose_control"   – permission / start / stop / pause
+///   EventChannel  "com.athletiq/pose_landmarks" – compact landmark events
 class PoseDetectionService {
   PoseDetectionService._internal();
   static final PoseDetectionService _instance = PoseDetectionService._internal();
   factory PoseDetectionService() => _instance;
 
-  // ─── Channels ─────────────────────────────────────────────────────────────
+  static const viewType = 'athletiq_camera_preview';
   static const _methodChannel = MethodChannel('com.athletiq/pose_control');
   static const _eventChannel = EventChannel('com.athletiq/pose_landmarks');
 
-  // ─── State ────────────────────────────────────────────────────────────────
   bool _isRunning = false;
-  String? _currentExercise;
-  StreamSubscription<dynamic>? _rawSubscription;
-  final StreamController<List<PoseLandmark>> _landmarkController =
-      StreamController<List<PoseLandmark>>.broadcast();
-
-  // ─── Public API ───────────────────────────────────────────────────────────
-
   bool get isRunning => _isRunning;
-  String? get currentExercise => _currentExercise;
 
-  /// A broadcast stream of parsed landmark lists, one list per camera frame.
-  Stream<List<PoseLandmark>> get landmarkStream => _landmarkController.stream;
+  /// Native landmark events, parsed. Listening starts the native stream;
+  /// cancelling the subscription stops event delivery.
+  Stream<PoseEvent> get events => _eventChannel
+      .receiveBroadcastStream()
+      .map(_parseEvent)
+      .where((e) => e != null)
+      .cast<PoseEvent>();
 
-  /// Starts native pose detection for [exercise].
-  ///
-  /// Internally calls `startPoseDetection` then `setExercise` on the
-  /// MethodChannel, and subscribes to the EventChannel stream.
-  Future<void> startDetection({required String exercise}) async {
-    if (_isRunning) {
-      await stopDetection();
-    }
+  Future<bool> hasCameraPermission() async =>
+      await _methodChannel.invokeMethod<bool>('checkCameraPermission') ?? false;
 
+  Future<bool> requestCameraPermission() async =>
+      await _methodChannel.invokeMethod<bool>('requestCameraPermission') ?? false;
+
+  /// Loads the model and binds the camera. The camera platform view must
+  /// already exist (call after `AndroidView.onPlatformViewCreated`).
+  Future<CameraStartInfo> start([PoseDetectorConfig config = const PoseDetectorConfig()]) async {
     try {
-      await _methodChannel.invokeMethod<void>('startPoseDetection');
-      await _methodChannel.invokeMethod<void>(
-        'setExercise',
-        {'exercise': exercise},
-      );
-      _currentExercise = exercise;
+      final res = await _methodChannel.invokeMapMethod<String, dynamic>('startPoseDetection', {
+        'lensFacing': config.lensFacing,
+        'minDetectionConfidence': config.minDetectionConfidence,
+        'minPresenceConfidence': config.minPresenceConfidence,
+        'minTrackingConfidence': config.minTrackingConfidence,
+      });
       _isRunning = true;
-      _subscribeToEventChannel();
+      return CameraStartInfo(
+        mirrored: res?['mirrored'] as bool? ?? config.lensFacing == 'front',
+        lensFacing: res?['lensFacing'] as String? ?? config.lensFacing,
+      );
     } on PlatformException catch (e) {
       _isRunning = false;
-      throw PoseDetectionException(
-        'Failed to start detection: ${e.message}',
-        code: e.code,
+      throw PoseDetectionException(e.message ?? 'Failed to start camera', code: e.code);
+    } on MissingPluginException {
+      _isRunning = false;
+      throw const PoseDetectionException(
+        'Native pose detection is not available on this platform.',
+        code: 'UNSUPPORTED_PLATFORM',
       );
     }
   }
 
-  /// Stops native pose detection and closes the landmark stream subscription.
-  Future<void> stopDetection() async {
-    if (!_isRunning) return;
-
+  Future<void> stop() async {
+    _isRunning = false;
     try {
       await _methodChannel.invokeMethod<void>('stopPoseDetection');
-    } on PlatformException catch (e) {
-      // Log but don't rethrow – we still want to clean up local state.
-      // ignore: avoid_print
-      print('[PoseDetectionService] stopPoseDetection error: ${e.message}');
-    } finally {
-      _isRunning = false;
-      _currentExercise = null;
-      await _rawSubscription?.cancel();
-      _rawSubscription = null;
+    } catch (_) {
+      // Native side may already be torn down (e.g. view disposed first).
     }
   }
 
-  /// Switches the current exercise without restarting the camera.
-  Future<void> setExercise(String exercise) async {
-    if (!_isRunning) {
-      throw StateError('Cannot set exercise when detection is not running.');
+  /// Suspends inference; the preview keeps running.
+  Future<void> pause() => _methodChannel.invokeMethod<void>('pauseAnalysis');
+
+  Future<void> resume() => _methodChannel.invokeMethod<void>('resumeAnalysis');
+
+  Future<bool> switchCamera() async {
+    final res = await _methodChannel.invokeMapMethod<String, dynamic>('switchCamera');
+    return res?['mirrored'] as bool? ?? true;
+  }
+
+  PoseEvent? _parseEvent(dynamic raw) {
+    if (raw is! Map) return null;
+    switch (raw['type']) {
+      case 'pose':
+        final norm = asDoubleList(raw['landmarks']);
+        if (norm.length < PoseLandmark.count * 5) return null;
+        return PoseDetected(PoseFrame(
+          landmarks: parseLandmarkArrays(norm, asDoubleList(raw['worldLandmarks'])),
+          imageSize: Size(
+            (raw['imageWidth'] as num).toDouble(),
+            (raw['imageHeight'] as num).toDouble(),
+          ),
+          mirrored: raw['mirrored'] as bool? ?? false,
+          timestampMs: (raw['timestampMs'] as num).toInt(),
+          inferenceMs: (raw['inferenceMs'] as num?)?.toInt() ?? 0,
+        ));
+      case 'noPose':
+        return NoPoseDetected((raw['timestampMs'] as num?)?.toInt() ?? 0);
+      case 'error':
+        return PoseError(raw['message']?.toString() ?? 'Unknown pose error');
     }
-    await _methodChannel.invokeMethod<void>(
-      'setExercise',
-      {'exercise': exercise},
-    );
-    _currentExercise = exercise;
-  }
-
-  /// Switches between front and back camera.
-  Future<void> switchCamera() async {
-    await _methodChannel.invokeMethod<void>('switchCamera');
-  }
-
-  /// Releases all resources. Call this when the service is no longer needed.
-  Future<void> dispose() async {
-    await stopDetection();
-    await _landmarkController.close();
-  }
-
-  // ─── Private helpers ──────────────────────────────────────────────────────
-
-  void _subscribeToEventChannel() {
-    _rawSubscription = _eventChannel
-        .receiveBroadcastStream()
-        .listen(
-          _onRawEvent,
-          onError: _onStreamError,
-          cancelOnError: false,
-        );
-  }
-
-  void _onRawEvent(dynamic event) {
-    try {
-      List<dynamic> rawList;
-
-      if (event is String) {
-        // Serialised as a JSON string from the native side.
-        final decoded = jsonDecode(event);
-        rawList = decoded as List<dynamic>;
-      } else if (event is List) {
-        rawList = event;
-      } else {
-        return; // Unknown format – skip frame.
-      }
-
-      final landmarks = parseLandmarkList(rawList);
-      if (!_landmarkController.isClosed) {
-        _landmarkController.add(landmarks);
-      }
-    } catch (e) {
-      // Drop the malformed frame; don't crash the stream.
-      // ignore: avoid_print
-      print('[PoseDetectionService] Frame parse error: $e');
-    }
-  }
-
-  void _onStreamError(Object error) {
-    // ignore: avoid_print
-    print('[PoseDetectionService] EventChannel error: $error');
-    if (!_landmarkController.isClosed) {
-      _landmarkController.addError(error);
-    }
+    return null;
   }
 }
-
-// ─── Custom exception ──────────────────────────────────────────────────────
 
 class PoseDetectionException implements Exception {
   final String message;
   final String? code;
-
   const PoseDetectionException(this.message, {this.code});
 
   @override
-  String toString() =>
-      'PoseDetectionException(code: $code, message: $message)';
+  String toString() => message;
 }

@@ -19,7 +19,8 @@ android {
         applicationId = "com.athletiq.athletiq"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        // MediaPipe Tasks Vision requires API 24+.
+        minSdk = maxOf(24, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -27,6 +28,11 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    // MediaPipe memory-maps the .task model; it must be stored uncompressed.
+    androidResources {
+        noCompress += "task"
     }
 
     buildTypes {
@@ -46,4 +52,16 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    // CameraX: live preview + frame analysis
+    val cameraxVersion = "1.7.0"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+    implementation("androidx.camera:camera-view:$cameraxVersion")
+
+    // MediaPipe Pose Landmarker (BlazePose GHUM 3D Full), on-device inference
+    implementation("com.google.mediapipe:tasks-vision:0.10.35")
 }

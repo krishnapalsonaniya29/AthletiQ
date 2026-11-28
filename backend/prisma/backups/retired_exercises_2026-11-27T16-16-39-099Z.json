@@ -1,0 +1,101 @@
+[
+  {
+    "id": "fb4beeb3-84bb-4101-b5c8-ff3e33534dff",
+    "datasetId": "deadlift-001",
+    "name": "Deadlift",
+    "category": "strength",
+    "bodyPart": "back",
+    "targetMuscles": [
+      "hamstrings",
+      "glutes",
+      "erector spinae",
+      "traps"
+    ],
+    "equipment": "barbell",
+    "instructions": [
+      "Stand with the barbell over your mid-foot.",
+      "Hinge at the hips and grip the bar.",
+      "Drive through your heels and extend your hips.",
+      "Lower the bar under control."
+    ],
+    "description": "A fundamental compound lift for posterior chain strength.",
+    "imagePath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776740/deadlift_opea1u.jpg",
+    "gifPath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776739/deadlift_dtrmyn.gif",
+    "isSupported": false,
+    "difficulty": "intermediate",
+    "createdAt": "2026-11-27T06:03:16.464Z"
+  },
+  {
+    "id": "d96e65ac-4d5a-4bd1-a782-efe77668408c",
+    "datasetId": "tricep-dip-001",
+    "name": "Tricep Dips",
+    "category": "strength",
+    "bodyPart": "upper arms",
+    "targetMuscles": [
+      "triceps",
+      "anterior deltoids"
+    ],
+    "equipment": "body weight",
+    "instructions": [
+      "Sit on the edge of a stable chair.",
+      "Place hands beside your hips.",
+      "Slide off the edge and lower your body.",
+      "Push back up until arms are extended."
+    ],
+    "description": "An upper-body exercise targeting the triceps.",
+    "imagePath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776804/tricep_dips_g9adm6.jpg",
+    "gifPath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776802/tricep_dips_p6yqf5.gif",
+    "isSupported": false,
+    "difficulty": "beginner",
+    "createdAt": "2026-11-27T06:03:16.455Z"
+  },
+  {
+    "id": "b66b325c-0579-4f77-a179-3dd9cb0ee754",
+    "datasetId": "shoulder-press-001",
+    "name": "Shoulder Press",
+    "category": "strength",
+    "bodyPart": "shoulders",
+    "targetMuscles": [
+      "deltoids",
+      "triceps",
+      "trapezius"
+    ],
+    "equipment": "dumbbell",
+    "instructions": [
+      "Hold dumbbells at shoulder height with palms forward.",
+      "Press the weights directly overhead.",
+      "Lower back to shoulder level in a controlled manner."
+    ],
+    "description": "A compound overhead pressing movement.",
+    "imagePath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776792/shoulder_press_fesez6.jpg",
+    "gifPath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776750/shoulder_press_vbokl0.gif",
+    "isSupported": false,
+    "difficulty": "intermediate",
+    "createdAt": "2026-11-27T06:03:16.459Z"
+  },
+  {
+    "id": "1ee643bd-c5de-40d5-97b8-830503bcd333",
+    "datasetId": "plank-001",
+    "name": "Plank",
+    "category": "strength",
+    "bodyPart": "waist",
+    "targetMuscles": [
+      "core",
+      "transverse abdominis",
+      "obliques"
+    ],
+    "equipment": "body weight",
+    "instructions": [
+      "Start in a forearm plank position.",
+      "Keep your body in a straight line from head to heels.",
+      "Engage your core and hold the position.",
+      "Do not let your hips sag or rise."
+    ],
+    "description": "An isometric core exercise that builds stability and endurance.",
+    "imagePath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776747/plank_ssgrzc.jpg",
+    "gifPath": "https://res.cloudinary.com/dltnhcifl/image/upload/v1795776746/plank_tn3mji.gif",
+    "isSupported": false,
+    "difficulty": "beginner",
+    "createdAt": "2026-11-27T06:03:16.444Z"
+  }
+]
