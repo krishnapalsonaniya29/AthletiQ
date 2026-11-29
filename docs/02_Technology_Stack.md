@@ -1,282 +1,185 @@
 # 02 · Technology Stack
 
-This document explains every technology selected for AthletIQ, including the rationale for each choice.
+This document lists the technologies AthletIQ actually uses and why each was chosen.
 
 ---
 
 ## Overview
 
-AthletIQ is composed of three major layers:
-
 ```
-[ Flutter Mobile App ]  ←→  [ Node.js REST API ]  ←→  [ PostgreSQL ]
-         ↕
-[ MediaPipe (Kotlin Native) ]
+[ Flutter app (Dart) ]  ←HTTP/JSON + JWT→  [ Node.js / Express API ]  ←Prisma→  [ PostgreSQL ]
+        ↕ MethodChannel / EventChannel
+[ Kotlin: CameraX + MediaPipe Pose Landmarker ]
 ```
 
-Each layer uses a carefully chosen set of technologies that prioritise **performance**, **developer productivity**, **security**, and **long-term maintainability**.
+| Layer | Technology | Version (as used) |
+|---|---|---|
+| Mobile UI | Flutter / Dart | Flutter 3.50 (stable), Dart SDK ^3.14 |
+| State management | `provider` (ChangeNotifier) | ^6.1.1 |
+| HTTP client | `http` | ^1.1.0 |
+| Token storage | `flutter_secure_storage` | ^9.0.0 |
+| Local queue | `shared_preferences` | ^2.2.2 |
+| Charts | `fl_chart` | ^0.66.1 |
+| Camera | AndroidX CameraX | 1.7.0 |
+| Pose model | MediaPipe Tasks Vision, `pose_landmarker_full.task` | 0.10.35 |
+| Native language | Kotlin | (Android Gradle, Kotlin DSL) |
+| Backend runtime | Node.js | developed on v24; v20 LTS or newer |
+| Web framework | Express | ^4.18 |
+| ORM | Prisma | 5.x |
+| Database | PostgreSQL | 14+ |
+| Validation | Zod | ^3.22 |
+| Auth | jsonwebtoken + bcryptjs | ^9 / ^2.4 |
+| Security | Helmet, express-rate-limit, CORS | ^7 / ^7 / ^2.8 |
+| API docs | swagger-jsdoc + swagger-ui-express | served at `/api-docs` |
+| Media hosting | Cloudinary (exercise images and GIFs) | URLs stored in the database |
+| Testing | Jest + Supertest (backend), flutter_test (app) | |
 
 ---
 
-## Mobile Layer — Flutter & Dart
-
-### Flutter 3.x
-
-| Attribute | Detail |
-|-----------|--------|
-| **Type** | UI framework |
-| **Language** | Dart |
-| **Platforms** | Android, iOS, Web, Desktop (from one codebase) |
-| **Rendering** | Skia / Impeller — draws every pixel directly |
+## Mobile Layer: Flutter & Dart
 
 **Why Flutter?**
 
-- **Cross-platform from one codebase.** A single Dart codebase targets Android (primary) and iOS (future) without maintaining two separate apps.
-- **High-performance camera access.** Flutter's plugin system exposes `CameraX` on Android via platform channels, essential for the real-time pose detection feed.
-- **Custom rendering.** The `CustomPainter` API allows drawing the skeleton overlay (landmark dots + bone lines) at 30 FPS directly on the camera preview with zero native-bridge overhead for rendering.
-- **Rich ecosystem.** Packages for HTTP, secure storage, charts, and state management are mature and well-maintained.
-- **MediaPipe integration path.** Kotlin platform channels expose MediaPipe's native Android API to Flutter seamlessly.
+- One Dart codebase for the whole UI, with the option of an iOS port later.
+- `CustomPainter` draws the skeleton, the ghost reference pose and the stick-figure demo directly over the camera preview at frame rate.
+- Platform channels give a clean bridge to native Android code (CameraX + MediaPipe).
+- Mature packages for HTTP, secure storage, preferences and charts.
+
+**Dart** is null-safe and strongly typed. All the biomechanics maths (angles, smoothing, state machines, scoring) is plain Dart, so it is unit-tested without a device.
+
+### Provider (state management)
+
+Eight `ChangeNotifier` classes in `lib/features/providers.dart`: `AuthProvider`, `ProfileProvider`, `DashboardProvider`, `ExerciseProvider`, `WorkoutConfigProvider`, `WorkoutProvider`, `HistoryProvider`, `ProgressProvider`.
+
+- No code generation, simple to reason about, enough for this app's state.
+- Screens `watch` providers; providers call repositories; repositories call `ApiService`.
+
+### `http` + `ApiService`
+
+A thin wrapper (`lib/core/services/api_service.dart`) adds the `Authorization: Bearer <token>` header, JSON encoding/decoding and timeouts (30 s).
+
+### `flutter_secure_storage`
+
+Stores the JWT in Android's encrypted storage (Keystore-backed), so other apps can't read it.
+
+### `shared_preferences`
+
+Holds the **offline workout queue**: if `POST /api/workouts` fails, the session is saved locally and uploaded at the start of the next workout.
+
+### `fl_chart`
+
+- Dashboard: weekly trend line chart.
+- Progress screen: weekly repetition-volume bar chart.
 
 ---
 
-### Dart 3.x
+## AI / Vision Layer: MediaPipe & CameraX
 
-- Strongly typed, null-safe language that catches a large class of bugs at compile time.
-- Async/await concurrency model aligns naturally with reactive UI updates and HTTP calls.
-- AOT-compiled for release builds, delivering near-native performance.
-
----
-
-### Android (API 24+)
-
-- **Minimum API 24** (Android 7.0 Nougat) covers > 97% of active Android devices.
-- API 24 provides stable `CameraX` support and the JVM version required by MediaPipe.
-- Higher API levels unlock better camera permissions flows (API 29+).
-
----
-
-### Provider (State Management)
+### MediaPipe Pose Landmarker (BlazePose GHUM 3D)
 
 | Attribute | Detail |
 |-----------|--------|
-| **Package** | `provider` ^6.x |
-| **Pattern** | InheritedWidget wrapper + ChangeNotifier |
+| Model | BlazePose GHUM 3D, **Full** variant (`pose_landmarker_full.task`, float16, ~9 MB) |
+| Output | 33 landmarks: normalised image `(x, y, z, visibility, presence)` + world `(x, y, z)` in metres |
+| Running mode | `LIVE_STREAM` (`detectAsync`), 1 pose |
+| Delegate | CPU (for maximum device compatibility) |
+| Confidence thresholds | detection / presence / tracking = 0.5 (configurable) |
 
-**Why Provider?**
+**Why MediaPipe?**
 
-- **Lightweight.** Does not require code generation (`build_runner`), keeping the build pipeline simple.
-- **Flutter-idiomatic.** Endorsed by the Flutter team; aligns with the widget tree model.
-- **Sufficient complexity.** AthletIQ's state (auth status, pose landmarks, workout state) fits cleanly into `ChangeNotifier` classes without needing BLoC or Riverpod complexity.
-- **Testable.** Providers can be overridden in widget tests with mock implementations.
+- Runs **on the device**: no video leaves the phone (privacy) and there is no network delay in the feedback loop.
+- 33 landmarks cover every joint the analysis needs (shoulders, elbows, wrists, hips, knees, ankles, heels, feet).
+- **World landmarks** in metres are not distorted by the camera aspect ratio, so joint angles are more accurate than from 2-D pixels.
+- Visibility scores let the engine ignore occluded joints instead of guessing.
+- Free and open source (Apache 2.0).
 
----
-
-### HTTP REST Client (`http` package)
-
-- Simple, dart:io-based HTTP client for all backend communication.
-- Bearer token injection via a custom `ApiService` wrapper class.
-- JSON serialisation/deserialisation with `dart:convert`.
-- No code generation required for model classes.
-
----
-
-### fl_chart
-
-- Renders line charts (form accuracy trend), bar charts (weekly volume), and pie charts (exercise frequency) for the analytics dashboard.
-- Pure Dart — no native dependencies, works on all platforms.
-- Smooth animations enhance the data visualisation experience.
-
----
-
-### flutter_secure_storage
-
-- Stores the JWT access token in the platform-native secure enclave:
-  - **Android**: Android Keystore (EncryptedSharedPreferences)
-  - **iOS**: Keychain (future)
-- Prevents token extraction by other apps or via USB debugging on non-rooted devices.
-
----
-
-## AI / Vision Layer — MediaPipe & CameraX
-
-### MediaPipe Pose Landmarker — BlazePose GHUM 3D
-
-| Attribute | Detail |
-|-----------|--------|
-| **Model Family** | BlazePose GHUM 3D |
-| **Landmarks** | 33 body keypoints |
-| **Coordinate Space** | Normalised (x, y) + metric z-depth |
-| **Inference** | On-device (CPU/GPU delegate) |
-| **Variants** | Lite / Full / Heavy |
-| **AthletIQ Uses** | Full |
-
-**Why MediaPipe Pose Landmarker?**
-
-- **On-device inference.** No video ever leaves the device, ensuring athlete privacy and eliminating network latency from the feedback loop.
-- **33 anatomically meaningful landmarks.** Covers all major joints required for exercise analysis: shoulders, elbows, wrists, hips, knees, ankles, and heels.
-- **3D coordinates.** The z-axis provides depth information enabling more accurate angle estimation for exercises where the athlete faces the camera at an angle.
-- **Production-ready.** Used in production by Google Meet, YouTube, and other large-scale products. Well-documented, actively maintained.
-- **Visibility confidence scores.** Each landmark includes a visibility score (0–1), allowing the engine to discard occluded or uncertain landmarks gracefully.
-- **Free and open source.** Apache 2.0 license; no per-inference cost.
-
-**BlazePose GHUM 3D — Model Selection:**
-
-| Model | Speed | Accuracy | Use Case |
-|-------|-------|----------|----------|
-| Lite | Fastest | Lower | Low-end devices |
-| **Full** | **Balanced** | **High** | **AthletIQ (chosen)** |
-| Heavy | Slowest | Highest | Research / high-end |
-
-The **Full** model provides the best accuracy-performance balance for mid-range Android devices at 30 FPS.
-
----
+| Variant | Speed | Accuracy | Chosen? |
+|---|---|---|---|
+| Lite | fastest | lower | |
+| **Full** | balanced | high | ✅ |
+| Heavy | slowest | highest | |
 
 ### CameraX
 
-- Jetpack camera library that abstracts camera hardware differences across Android OEMs.
-- Provides `ImageAnalysis` use case that delivers `ImageProxy` frames to the MediaPipe `PoseLandmarker` without decoding to bitmap, minimising memory allocations.
-- Supports front and rear cameras; AthletIQ defaults to the rear camera for full-body capture.
-- Handles lifecycle management automatically (pauses/resumes with the app).
+- Jetpack library that hides OEM camera differences and binds to the activity lifecycle.
+- Two use cases: `Preview` (shown in Flutter as a native `PreviewView` platform view) and `ImageAnalysis` (4:3, ~640×480, RGBA_8888, `KEEP_ONLY_LATEST`).
+- Front camera by default; the user can switch lens.
+
+### Kotlin platform channels
+
+- **MethodChannel** `com.athletiq/pose_control`: permission, start / stop, pause / resume, switch camera.
+- **EventChannel** `com.athletiq/pose_landmarks`: per-frame landmark stream packed as `Float64` arrays (no JSON, no images).
 
 ---
 
-### Kotlin Platform Channels
+## Backend Layer: Node.js & Express
 
-- **MethodChannel**: Used for one-shot calls (start/stop camera, get model status).
-- **EventChannel**: Used for the high-frequency landmark stream. Each frame's 33 landmarks are serialised to a `List<Map>` and pushed to the Flutter `StreamSubscription`.
-- Zero-copy is not possible across the channel boundary; the serialisation overhead is acceptable at 30 FPS on modern hardware (~2–5 ms per frame).
+**Why Node.js + Express?**
 
----
+- Non-blocking I/O suits a JSON API with many small requests.
+- Small, flexible framework; routes map directly to resources (`/auth`, `/profile`, `/exercises`, `/workouts`, `/analytics`).
+- The middleware pipeline is a natural place for security, validation and error handling.
+- One language (JavaScript) for the API, seed script and tests.
 
-## Backend Layer — Node.js & Express
+### JWT + bcrypt
 
-### Node.js 20 LTS
+| Component | Setting |
+|---|---|
+| `jsonwebtoken` | HS256, payload `{ userId }`, expiry `JWT_EXPIRES_IN` (default 7 days) |
+| `bcryptjs` | cost factor `BCRYPT_ROUNDS` (default 12) |
 
-| Attribute | Detail |
-|-----------|--------|
-| **Runtime** | V8 JavaScript engine |
-| **I/O Model** | Non-blocking event loop |
-| **Version** | 20 LTS (Active) |
+Stateless tokens mean no server-side session store. The auth middleware also checks that the user still exists.
 
-**Why Node.js?**
+### Zod
 
-- **Fast non-blocking I/O.** The event loop model handles many concurrent HTTP connections efficiently — suitable for a mobile API that may receive bursts of requests (session saves, analytics queries).
-- **Unified JavaScript ecosystem.** Sharing a language with the Prisma schema (TypeScript/JS), seed scripts, and validation reduces context-switching.
-- **Rich npm ecosystem.** Express, JWT, bcrypt, Zod, Helmet, and Swagger all have mature, battle-tested npm packages.
-- **LTS stability.** Node.js 20 LTS is supported until April 2026, providing a long maintenance window.
+Request bodies for register, login, profile update and workout creation are validated by Zod schemas (`src/validators/schemas.js`). Errors come back as `400` with a list of `{ field, message }`.
 
----
+### Helmet, CORS, rate limiting
 
-### Express.js
+- Helmet sets secure HTTP headers (`crossOriginResourcePolicy: cross-origin`).
+- CORS origin from `CORS_ORIGIN` (default `*`).
+- Global limit: 100 requests / 15 min per IP on `/api/`; auth endpoints: 10 / 15 min.
 
-- Minimal, unopinionated HTTP framework.
-- Router-based architecture maps cleanly to AthletIQ's resource-oriented API (`/auth`, `/profile`, `/exercises`, `/workouts`, `/analytics`).
-- Middleware pipeline (`use()`) provides a clean insertion point for auth verification, rate limiting, logging, and error handling.
-- Large community; every required capability has a well-maintained middleware library.
+### Swagger
 
----
+OpenAPI 3.0 spec generated from route annotations, served at **`/api-docs`**.
 
-### JSON Web Tokens (JWT) + bcrypt
+### Cloudinary
 
-| Component | Purpose |
-|-----------|---------|
-| **JWT** (`jsonwebtoken`) | Stateless access token; signed with `HS256`; 7-day expiry |
-| **bcrypt** (`bcryptjs`) | Password hashing; cost factor 12; rainbow-table resistant |
-
-- **Stateless authentication** means the backend does not need a session store; any horizontally-scaled instance can verify a token.
-- **bcrypt with cost factor 12** takes ~300 ms per hash on a modern server — slow enough to defeat brute-force attacks, fast enough to not impact UX.
+Exercise demo images and GIFs are uploaded to Cloudinary and the full `https://res.cloudinary.com/...` URLs are stored in `exercises.image_path` / `gif_path` by the seed script. `src/config/cloudinary.js` configures the SDK (and `multer` is installed) for a future upload endpoint; no upload route exists yet.
 
 ---
 
-### Zod (Validation)
-
-- TypeScript-first schema declaration and runtime validation library.
-- Request bodies for registration, profile updates, and workout creation are validated against Zod schemas before reaching controller logic.
-- Provides clear, structured validation errors returned as `400 Bad Request` responses.
-- Type inference eliminates the need to maintain separate TypeScript interface definitions for validated data.
-
----
-
-### Helmet
-
-- Sets 11+ HTTP security headers automatically:
-  - `Content-Security-Policy`
-  - `X-XSS-Protection`
-  - `X-Frame-Options: DENY`
-  - `Strict-Transport-Security`
-  - `X-Content-Type-Options: nosniff`
-- One-line integration: `app.use(helmet())`.
-
----
-
-### express-rate-limit
-
-- Prevents brute-force attacks on auth endpoints.
-- Configuration:
-  - Auth endpoints: 10 requests per 15 minutes per IP.
-  - General API: 100 requests per 15 minutes per IP.
-- Returns `429 Too Many Requests` with `Retry-After` header.
-
----
-
-### Swagger / OpenAPI 3.0
-
-- API documentation generated from JSDoc-style annotations on route files.
-- Served at `/api/docs` in development mode.
-- Enables frontend developers and testers to explore and test endpoints interactively.
-
----
-
-## Database Layer — PostgreSQL & Prisma
-
-### PostgreSQL 15
-
-| Attribute | Detail |
-|-----------|--------|
-| **Type** | Relational RDBMS |
-| **ACID** | Fully compliant |
-| **JSON support** | `jsonb` column type |
-| **Indexing** | B-tree, GiST, partial indexes |
+## Database Layer: PostgreSQL & Prisma
 
 **Why PostgreSQL?**
 
-- **Relational integrity.** Foreign key constraints between `users`, `workout_sessions`, `session_metrics`, and `session_feedback` enforce data consistency that a NoSQL store cannot guarantee.
-- **Complex analytics queries.** The analytics endpoints use `GROUP BY`, `DATE_TRUNC`, `AVG`, and `SUM` aggregations — SQL's native strengths. Equivalent aggregation pipelines in MongoDB are significantly more verbose and less performant.
-- **JSONB columns.** Flexible structured data (e.g., per-exercise landmark snapshots) can be stored in `jsonb` columns without sacrificing query capability.
-- **Mature ecosystem.** Prisma, Sequelize, and Knex all support PostgreSQL as a first-class target.
-- **Open source.** No licensing cost; production-grade; runs on all major cloud providers.
-
----
-
-### Prisma ORM 5.x
-
-| Attribute | Detail |
-|-----------|--------|
-| **Type** | Next-generation ORM |
-| **Language** | TypeScript / JavaScript |
-| **Features** | Schema-first, migrations, type-safe client, studio GUI |
+- Relational integrity between users, profiles, sessions, metrics and feedback (foreign keys, cascades).
+- Analytics need grouping and aggregation (`groupBy`, `_avg`, `_sum`), which SQL does well.
+- `JSONB` for list fields (target muscles, instructions).
+- Free and production-grade.
 
 **Why Prisma?**
 
-- **Type-safe query builder.** Auto-generated TypeScript types from the schema mean that a misspelled column name is a compile error, not a runtime bug.
-- **Declarative migrations.** `prisma migrate dev` generates timestamped SQL migration files from schema changes, providing a clear audit trail of database evolution.
-- **Seed support.** `prisma/seed.js` runs `npx prisma db seed`, loading all 1,324 exercises from the Gym Visual JSON dataset in a single command.
-- **Prisma Studio.** Web GUI for browsing and editing the database in development — invaluable for debugging session and metric records.
-- **Relation loading.** `include` and `select` options allow eager or selective relation loading with zero N+1 query risk.
+- Schema-first (`prisma/schema.prisma`) with generated, typed client.
+- Versioned SQL migrations (`prisma/migrations/20261126195029_init`).
+- Seed support (`npx prisma db seed` → `prisma/seed.js`).
+- Prisma Studio for browsing data during development.
+- Parameterised queries, so no SQL injection.
 
 ---
 
-## Summary Comparison Table
+## Summary of Decisions
 
-| Concern | Technology Chosen | Alternatives Considered | Decision Rationale |
-|---------|------------------|------------------------|-------------------|
-| Mobile UI | Flutter | React Native, native Android | Single codebase, CustomPainter for overlay |
-| State management | Provider | BLoC, Riverpod | Simplicity; no code-gen needed |
-| Pose detection | MediaPipe BlazePose | OpenPose, PoseNet | On-device, 33 landmarks, production-ready |
-| Camera pipeline | CameraX | Camera1/2 API | Lifecycle-safe, OEM-agnostic |
-| Backend runtime | Node.js | Python/FastAPI, Go | JS ecosystem, fast I/O, Prisma compatibility |
-| HTTP framework | Express.js | Fastify, NestJS | Minimal, flexible, familiar |
-| Validation | Zod | Joi, express-validator | TypeScript-first, type inference |
-| Database | PostgreSQL | MySQL, MongoDB | ACID, complex analytics, relational integrity |
-| ORM | Prisma | Sequelize, Knex | Type-safety, migrations, seed tooling |
-| Auth | JWT + bcrypt | Passport, Auth0 | Stateless, no external service dependency |
+| Concern | Chosen | Alternatives | Reason |
+|---------|--------|--------------|--------|
+| Mobile UI | Flutter | React Native, native Android | One codebase, CustomPainter overlays |
+| State | Provider | BLoC, Riverpod | Simple, no code generation |
+| Pose detection | MediaPipe BlazePose | OpenPose, MoveNet, PoseNet | On-device, 33 landmarks + 3-D world coordinates |
+| Camera | CameraX | Camera2, `camera` plugin | Lifecycle-safe, direct frame access for MediaPipe |
+| Backend | Node.js + Express | FastAPI, Spring Boot | Lightweight, fast to build, JS tooling |
+| Validation | Zod | Joi, express-validator | Declarative schemas, clear errors |
+| Database | PostgreSQL | MySQL, MongoDB | Relational integrity, aggregation |
+| ORM | Prisma | Sequelize, Knex | Migrations, typed client, seeding |
+| Auth | JWT + bcrypt | Sessions, Firebase Auth | Stateless, no external dependency |
+| Media | Cloudinary | Bundled assets, S3 | Free tier, CDN delivery, no large files in the repo |

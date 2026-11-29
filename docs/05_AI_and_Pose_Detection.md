@@ -2,15 +2,18 @@
 
 ## 1. Google MediaPipe BlazePose GHUM 3D
 
-AthletIQ uses Google's state-of-the-art **BlazePose GHUM 3D** model via the **MediaPipe Tasks Vision** SDK.
+AthletIQ uses Google's **BlazePose GHUM 3D** model via the **MediaPipe Tasks Vision** SDK (`com.google.mediapipe:tasks-vision:0.10.35`), running natively on Android and streaming results to Flutter.
+
+- **Camera**: front camera by default (`PoseDetectorConfig(lensFacing: 'front')`), switchable at runtime.
+- **What leaves the native layer**: only landmark numbers. No frames are sent to Flutter, and nothing is sent to the backend.
 
 - **Model variant**: Full (`pose_landmarker_full.task`)
 - **Number of body landmarks**: 33 points
 - **Coordinate space**:
   - Screen landmarks: `(x, y, z)` where `x, y ∈ [0.0, 1.0]` normalized to image dimensions, `z` represents depth relative to mid-hip point.
   - World 3D landmarks: Metric coordinates in meters centered at the pelvis.
-- **Inference runtime**: Android GPU Delegate fallback to CPU multi-threading.
-- **Latency target**: 25–35 ms per frame on mid-tier Android devices.
+- **Inference runtime**: CPU delegate (chosen for device compatibility), `LIVE_STREAM` mode, one pose.
+- **Throughput control**: a new frame is skipped while the previous inference is still running (`KEEP_ONLY_LATEST`), so latency never builds up.
 
 ---
 
@@ -105,6 +108,20 @@ CameraX ImageAnalysis (4:3, ~640x480, KEEP_ONLY_LATEST, RGBA_8888)
 
 ## 4. Why On-Device Processing?
 
-1. **Zero Latency**: Frame-by-frame instantaneous feedback (< 30ms).
-2. **Absolute User Privacy**: Camera frames never leave the device or get stored in the cloud.
-3. **Offline Resilience**: Athletes can train in basements, parks, or gyms with intermittent connectivity.
+1. **Low latency**: no network round-trip in the feedback loop; feedback follows the movement frame by frame.
+2. **Privacy**: camera frames never leave the device and are never stored.
+3. **Works offline**: the whole workout (detection, counting, scoring) runs without a connection; the session summary is queued and uploaded later if the server is unreachable.
+
+---
+
+## 5. Flutter Side
+
+| File | Role |
+|---|---|
+| `pose_detection/services/pose_detection_service.dart` | Wraps the MethodChannel and EventChannel; exposes `Stream<PoseEvent>` (sealed class: `PoseDetected`, `NoPoseDetected`, `PoseError`) and start/stop/pause/resume/switch |
+| `pose_detection/models/pose_landmark.dart` | `PoseLandmark` (image x, y, z, visibility, presence + world wx, wy, wz), `PoseFrame` (33 landmarks, image size, mirrored flag, timestamp, `inferenceMs` reported by the native side), landmark index constants; parses the compact Float64 payload |
+| `pose_detection/widgets/skeleton_painter.dart` | Draws bones and joints over the preview; colour by confidence, red for joints of a failing check; repaints through a `ValueNotifier`, not by rebuilding the screen |
+| `pose_detection/widgets/target_pose_painter.dart` | `GhostPosePainter` (reference start pose during validation) and `TargetPoseDemo` (animated stick-figure demo) |
+| `workout/screens/workout_screen.dart` | Hosts the native preview, permission flow, HUD, pause/resume, app-lifecycle handling and end-of-workout dialog |
+
+Error states handled in the UI: camera permission needed, camera could not start, "AI tracking unavailable" (exercise has no rules), and "Starting camera & AI pose model…" while loading.

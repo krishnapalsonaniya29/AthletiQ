@@ -1,5 +1,7 @@
 # 01 · Project Overview
 
+> Last updated: 30 Nov 2026. Reflects the code on branch `main`.
+
 ---
 
 ## Project Name
@@ -12,39 +14,34 @@
 
 ## Classification
 
-AI-Based Real-Time Athlete Performance, Strength and Biomechanical Analysis System
+AI-Based Real-Time Athlete Performance, Strength and Biomechanical Analysis System (academic major project)
 
 ---
 
 ## Problem Statement
 
-Modern athletes — from beginners to semi-professionals — routinely perform resistance and bodyweight training without access to real-time, objective feedback on their movement quality. The consequences are significant:
+People who train at home or in a gym without a coach get no objective feedback on how they move:
 
-- **Injury risk**: Incorrect joint angles during squats or lunges place excessive load on knees and spine.
-- **Ineffective training**: Poor form reduces muscular activation, limiting strength gains.
-- **Absent feedback loop**: Without a personal coach present, athletes have no mechanism to detect and correct errors mid-set.
-- **Cost barrier**: Professional biomechanical analysis and personal coaching are financially inaccessible to most people.
-- **Reactive (not proactive) correction**: Most fitness apps log data after the fact; they do not intervene in real time.
+- **Injury risk**: poor joint angles in squats, lunges or push-ups load the knees, hips and lower back badly.
+- **Wasted effort**: shallow or rushed repetitions reduce the training effect.
+- **No feedback loop**: without a coach, mistakes are not noticed or corrected during the set.
+- **Cost**: personal coaching and lab-based motion analysis are expensive.
+- **After-the-fact logging**: most fitness apps record what you *say* you did; they do not watch you train.
 
-AthletIQ directly addresses these gaps by embedding a full biomechanical analysis engine into a mobile device that an athlete already carries.
+AthletIQ uses the phone camera and an on-device pose model to watch the exercise, count repetitions, score technique and give live corrections, with no video ever leaving the phone.
 
 ---
 
 ## Objectives
 
-1. **Deliver on-device, real-time pose estimation** at ≥ 30 FPS without requiring a cloud round-trip, ensuring privacy and low latency using MediaPipe BlazePose GHUM 3D.
-
-2. **Compute clinically meaningful joint angles** (knee flexion, hip flexion, elbow flexion, spinal alignment) using the law of cosines applied to 3D landmark coordinates.
-
-3. **Provide exercise-specific biomechanical feedback** during 10 bodyweight exercises (Squats, Push-Ups, Lunges, Cross-Armed Sit-Ups, Mountain Climbers, Jumping Jacks, Glute Bridges, Pike Push-Ups, High Knees, Leg Raises), expandable to additional exercises through a modular analysis engine.
-
-4. **Automate repetition counting** via per-exercise state machines, removing the cognitive burden of manual counting from the athlete.
-
-5. **Persist and surface workout analytics** — session history, weekly volume, form accuracy trends, and exercise frequency — to enable long-term performance monitoring and progression tracking.
-
-6. **Maintain a comprehensive exercise catalogue** (~1,324 exercises) with instructional images and videos sourced from the Gym Visual dataset, enabling athletes to learn proper form before training.
-
-7. **Secure all user data** with JWT authentication, bcrypt password hashing, rate limiting, and HTTPS-ready architecture, meeting modern mobile security expectations.
+1. **Real-time, on-device pose estimation**: MediaPipe Pose Landmarker (BlazePose GHUM 3D, *Full* model) on Android, running on CameraX frames, 33 body landmarks per frame.
+2. **Biomechanical measurement**: joint angles (knee, hip, elbow, shoulder, body line) from 3-D world landmarks, plus torso lean, side tilt, stance width and symmetry measures.
+3. **Automatic repetition counting** with a generic finite-state machine (hysteresis, debouncing, duration limits), configured per exercise.
+4. **Starting-posture validation**: the user must hold the correct start position (score ≥ 75 % for 1 s) before counting begins.
+5. **Form scoring and live feedback**: weighted technique checks plus range-of-motion give a 0–100 score for every repetition; one prioritised feedback message is shown at a time, and faulty joints are drawn red.
+6. **Visual guidance**: a reference "ghost" skeleton for the start pose and an animated stick-figure demo of each exercise.
+7. **Persistence and analytics**: every session (reps, correct/incorrect reps, accuracy, duration, joint statistics, feedback) is stored in PostgreSQL and shown as history, dashboard statistics and progress charts.
+8. **Security**: JWT authentication, bcrypt password hashing, Zod input validation, Helmet headers and rate limiting.
 
 ---
 
@@ -54,69 +51,79 @@ AthletIQ is a **three-tier mobile system**:
 
 | Tier | Technology | Role |
 |------|-----------|------|
-| Mobile Client | Flutter (Android) | UI, camera pipeline, pose rendering |
-| AI Engine | MediaPipe + Kotlin (native Android) | On-device landmark detection, angle computation |
-| Backend | Node.js + Express + PostgreSQL | Auth, data persistence, analytics |
+| Mobile client | Flutter (Dart), Provider state management | UI, navigation, biomechanics engine, rep counting, feedback HUD, charts |
+| Native AI layer | Kotlin, CameraX, MediaPipe Tasks Vision | Camera preview, frame analysis, pose landmark detection |
+| Backend | Node.js, Express, Prisma, PostgreSQL | Authentication, exercise catalogue, workout storage, analytics |
 
-The athlete opens the app, selects an exercise, and positions their device camera to capture their body. The Kotlin native layer activates CameraX, feeds frames into MediaPipe Pose Landmarker, and streams 33 3D body landmarks to the Flutter UI over an EventChannel at 30 FPS. The Flutter biomechanics engine computes joint angles, runs the exercise state machine, counts reps, evaluates form, and renders live overlay feedback — all without sending video to any server.
+**How a workout runs:**
 
-After each session, aggregated metrics (reps, sets, form accuracy, duration) are sent to the Node.js backend, where they are stored in PostgreSQL and made available through analytics endpoints.
+1. The athlete picks an exercise from the catalogue, reads the instructions, watches the demo GIF or stick-figure demo, and picks a target (5, 10, 15, 20 reps or a custom number).
+2. The Kotlin layer starts CameraX (front camera by default) and runs MediaPipe on each frame. 33 landmarks (image and world coordinates) are sent to Flutter through an `EventChannel`.
+3. The Dart biomechanics engine checks visibility, validates the starting posture, runs the rep state machine, scores each rep and picks a feedback message. The skeleton and HUD are redrawn live.
+4. When the target is reached (or the user ends early), a summary screen shows reps, accuracy, a performance score, joint-angle statistics and feedback. The session is posted to the backend; if the server can't be reached it is queued on the phone and uploaded later.
 
 ---
 
-## Core Features
+## Core Features (implemented)
 
-| # | Feature Module | Description |
-|---|----------------|-------------|
-| 1 | **Authentication** | Email/password registration and login; JWT access tokens; bcrypt hashing; secure token storage |
-| 2 | **User Profile** | Persistent profile: name, height, weight, age, fitness level, goals |
-| 3 | **Dashboard** | Personalised home screen: today's summary, streak, quick-start workout cards |
-| 4 | **Exercise Catalogue** | Searchable and filterable list of ~1,324 exercises with categories, GIF previews, and video links |
-| 5 | **Real-Time Pose Detection** | MediaPipe BlazePose GHUM 3D on-device; 33 landmarks streamed at 30 FPS via Kotlin EventChannel |
-| 6 | **Biomechanical Analysis** | Joint angle computation using law of cosines; posture matching with normalised landmark coordinates |
-| 7 | **Rep Counting** | State-machine-driven automatic rep counter per exercise; supports concurrent bilateral movement |
-| 8 | **Form Feedback** | Real-time textual cues displayed on camera overlay; form accuracy score (0–100%) per rep |
-| 9 | **Workout Session Management** | Start, pause, resume, and complete sessions; sets × reps configuration |
-| 10 | **Workout History** | Chronological list of past sessions; drill-down into per-exercise per-set metrics |
-| 11 | **Analytics Dashboard** | Weekly volume chart; exercise frequency heatmap; form accuracy trend over time |
-| 12 | **Settings & Preferences** | Unit system (metric/imperial), notification toggle, theme, account deletion |
-| 13 | **Dark / Light Theme** | System-aware dynamic theming with AthletIQ brand colour palette |
+| # | Module | What it does |
+|---|--------|--------------|
+| 1 | **Authentication** | Register / login with email and password; JWT stored in secure storage; splash screen auto-login; logout |
+| 2 | **Profile** | Name, age, weight (kg), height (cm); edit and save |
+| 3 | **Dashboard** | Total workouts, total reps, average form accuracy, total duration; weekly trend line chart; today's sessions |
+| 4 | **Exercise catalogue** | The 19 AI-tracked exercises with search, category, body part, target muscles, difficulty and an "AI" badge |
+| 5 | **Exercise detail** | Description, step-by-step instructions, demo GIF and image (hosted on Cloudinary), animated stick-figure "Watch Demo" |
+| 6 | **Workout configuration** | Choose target reps (5 / 10 / 15 / 20 or custom) |
+| 7 | **Live pose detection** | Native CameraX + MediaPipe, 33 landmarks, skeleton overlay matched to the preview |
+| 8 | **Posture validation** | Exercise-specific start-pose checks, ghost reference skeleton, 75 % for 1 s |
+| 9 | **Rep counting** | Generic FSM with hysteresis, 2-frame debounce, min/max rep duration; per-leg FSMs for alternating exercises |
+| 10 | **Form feedback** | Live form accuracy, per-rep score, correct/incorrect reps, prioritised single message, red joints |
+| 11 | **Workout summary** | Completed / correct / incorrect reps, accuracy, duration, performance score, joint min/max/mean, feedback list |
+| 12 | **Offline queue** | Unsent sessions stored in `SharedPreferences` and synced at the next workout |
+| 13 | **History** | Past sessions grouped by date |
+| 14 | **Progress analytics** | Weekly repetition bar chart, totals, per-exercise accuracy ("form mastery") |
+
+### The 19 tracked exercises
+
+All are bodyweight exercises (Elbow Circles use a chair to sit on; Incline Push-Ups use a bench, chair or table).
+
+| Lower body | Upper body | Core | Cardio / full body | Mobility |
+|---|---|---|---|---|
+| Squats, Lunges, Sumo Squats, Glute Bridges, Good Mornings, Squat to Overhead Reach | Push-Ups, Pike Push-Ups, Incline Push-Ups, Diamond Push-Ups | Cross-Armed Sit-Ups, Leg Raises, Side Bends | Jumping Jacks, Mountain Climbers, High Knees | Arm Raises, Lateral Raises, Elbow Circles (Seated) |
+
+Bicep Curls, Shoulder Press, Deadlift, Tricep Dips and Plank were tracked in an earlier version. They were removed because they need equipment, or (Plank) have no repetitions to count.
 
 ---
 
 ## Project Scope
 
-### In Scope
+### In scope
 
-- Android mobile application (Flutter; API 24+)
-- On-device AI inference only (no cloud video upload)
-- 10 fully analysed bodyweight exercises (no equipment): Squats, Push-Ups, Lunges, Cross-Armed Sit-Ups, Mountain Climbers, Jumping Jacks, Glute Bridges, Pike Push-Ups, High Knees, Leg Raises
-- RESTful backend API with PostgreSQL persistence
-- Exercise catalogue seeded from Gym Visual dataset
-- User authentication and profile management
-- Session history and analytics
+- Android app (Flutter + Kotlin, `minSdk` 24)
+- On-device AI only: no video or landmarks are uploaded
+- 19 AI-tracked bodyweight exercises
+- REST API with PostgreSQL persistence
+- Authentication, profile, history and analytics
 
-### Out of Scope (MVP)
+### Out of scope (current version)
 
-- iOS deployment (architecture supports it; not tested)
-- Web or desktop application
-- Real-time video streaming to a coach
-- Wearable / smartwatch integration
-- Nutritional tracking
-- Social / community features
+- iOS (the Flutter UI is portable, but the native pose layer is Android-only)
+- Web / desktop clients
+- Exercises that need equipment or timed holds
+- Voice coaching, wearables, social features, nutrition
 
 ---
 
-## Expected Outcomes
+## Expected Outcomes and Success Criteria
 
-| Outcome | Success Criterion |
-|---------|------------------|
-| **Accurate pose detection** | ≥ 85% landmark visibility confidence across test subjects in indoor lighting |
-| **Rep counting accuracy** | ≥ 95% agreement with manually counted ground-truth reps across 4 exercises |
-| **Form feedback latency** | Feedback message displayed within 100 ms of a form deviation being detected |
-| **API response time** | 95th-percentile response time < 200 ms for all CRUD endpoints under normal load |
-| **Session persistence** | 100% of completed sessions saved and retrievable from workout history |
-| **Catalogue coverage** | ≥ 1,300 exercises available in the searchable catalogue after seed |
+| Outcome | Criterion | How to verify |
+|---------|-----------|---------------|
+| Correct rep counting | Counts match a manual count for full reps; shallow reps are rejected | Unit tests with synthetic poses + device trials |
+| Starting-posture gate | Counting only begins after a valid start pose is held for 1 s | Unit test + device check |
+| Robust to occlusion | Hidden landmarks neither count nor reset a rep | Unit test |
+| Reference poses consistent | Every exercise's demo rep counts exactly once | Automated test over all 19 exercises |
+| Session persistence | Every finished session appears in History and the database | Manual check; offline queue |
+| API correctness | Auth, profile and exercise endpoints behave as specified | Jest + Supertest (16 tests, all passing) |
 
 ---
 
@@ -124,15 +131,16 @@ After each session, aggregated metrics (reps, sets, form accuracy, duration) are
 
 | Document | Topic |
 |----------|-------|
-| [02 Technology Stack](./02_Technology_Stack.md) | Detailed rationale for every technology choice |
-| [03 System Architecture](./03_System_Architecture.md) | Layered architecture diagrams |
-| [04 Database Design](./04_Database_Design.md) | Schema, ER diagram, example records |
-| [05 AI and Pose Detection](./05_AI_and_Pose_Detection.md) | MediaPipe integration, landmark pipeline |
-| [06 Exercise Analysis](./06_Exercise_Analysis.md) | Angle calculation, state machines, thresholds |
-| [07 Project Setup](./07_Project_Setup.md) | Step-by-step installation guide |
-| [08 Dataset and Licensing](./08_Dataset_and_Licensing.md) | Gym Visual dataset details and attribution |
-| [09 API Documentation](./09_API_Documentation.md) | Full REST endpoint reference |
-| [10 Testing Guide](./10_Testing_Guide.md) | Unit, integration, and device testing |
-| [11 Backend Architecture](./11_Backend_Architecture.md) | Express internals, middleware, security |
-| [12 Future Enhancements](./12_Future_Enhancements.md) | Roadmap: implemented vs. planned |
-| [DEVELOPMENT_PROGRESS](./DEVELOPMENT_PROGRESS.md) | Live progress tracker |
+| [02 Technology Stack](./02_Technology_Stack.md) | Technologies and why they were chosen |
+| [03 System Architecture](./03_System_Architecture.md) | Layers, folder structure, data flow diagrams |
+| [04 Database Design](./04_Database_Design.md) | Schema, ER diagram, seed data |
+| [05 AI and Pose Detection](./05_AI_and_Pose_Detection.md) | MediaPipe, CameraX and the native pipeline |
+| [06 Exercise Analysis](./06_Exercise_Analysis.md) | Angle maths, state machine, thresholds, scoring |
+| [07 Project Setup](./07_Project_Setup.md) | Installation and running |
+| [08 Dataset and Licensing](./08_Dataset_and_Licensing.md) | Exercise data and media sources |
+| [09 API Documentation](./09_API_Documentation.md) | REST endpoint reference |
+| [10 Testing Guide](./10_Testing_Guide.md) | Automated tests and device checklist |
+| [11 Backend Architecture](./11_Backend_Architecture.md) | Express internals and security |
+| [12 Future Enhancements](./12_Future_Enhancements.md) | Done vs planned |
+| [13 Project Report Guide](./13_Project_Report_Guide.md) | Material for writing the project report |
+| [DEVELOPMENT_PROGRESS](./DEVELOPMENT_PROGRESS.md) | Progress log and component inventory |

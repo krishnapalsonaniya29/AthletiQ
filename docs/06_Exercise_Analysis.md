@@ -108,6 +108,14 @@ The posture score is a weighted mean of exercise-specific checks. It is **not** 
 | High knees | legs straight (0.4), hips extended (0.3), torso upright (0.3) |
 | Leg raise | lying back (0.35), legs straight (0.35), legs down (0.3) |
 | Lunge | both legs extended (0.5), hips extended (0.25), torso upright (0.25) |
+| Arm raise / Lateral raise | arms by your sides (0.5), standing tall (0.25), arms straight (0.25) |
+| Side bend | torso upright (0.6), legs straight (0.4) |
+| Sumo squat | legs straight (0.35), wide stance ≥ 1.5 × shoulder width (0.4), torso upright (0.25) |
+| Good morning | standing tall (0.4), legs straight (0.35), torso upright (0.25) |
+| Elbow circles (seated) | fingertips on shoulders (0.5), elbows down (0.25), sitting tall (0.25) |
+| Squat to overhead reach | knees extended (0.4), hips extended (0.3), torso upright (0.3) |
+| Incline push-up | arms extended (0.35), straight body (0.4), inclined plank 18–65° (0.25) |
+| Diamond push-up | arms extended (0.3), straight body (0.35), plank position (0.15), hands together (0.2) |
 
 ---
 
@@ -135,6 +143,15 @@ where $\text{ROM} = \text{ramp}(\text{deepest angle}, \text{romFull}, \text{romN
 | High knees | torso upright (1.0) | hip 95° → 135° |
 | Leg raise | legs straight (1.0) | hip 95° → 135° |
 | Lunge | torso upright (0.35) · front knee over ankle (0.4) · shoulders level / balance (0.25, front view) | knee 95° → 135° |
+| Arm raise | arms straight (0.4) · torso still (0.3) · arms together (0.3) | arm 160° → 115° |
+| Lateral raise | arms straight (0.35) · stop at shoulder height (0.3) · arms together (0.35) | arm 88° → 60° |
+| Side bend | bend sideways, not forward (0.6) · legs straight (0.4) | tilt 28° → 14° |
+| Sumo squat | knees out (0.4, while moving) · chest up (0.35) · stance wide (0.25) | knee 95° → 140° |
+| Good morning | hinge, don't squat: knees nearly straight (1.0) | hip 100° → 145° |
+| Elbow circles (seated) | hands on shoulders (0.6) · elbows together (0.4) | elevation 95° → 65° |
+| Squat to overhead reach | knee alignment (0.5, while moving) · back alignment (0.5); missed reach −30 | knee 95° → 140° |
+| Incline push-up | body alignment (0.7) · legs straight (0.3) | elbow 90° → 140° |
+| Diamond push-up | body alignment (0.4) · legs straight (0.25) · hands together (0.35) | elbow 95° → 140° |
 
 ---
 
@@ -151,6 +168,12 @@ One message is shown at a time, chosen in this order:
 ## 6. Session Summary
 
 `ExerciseAnalyzer.buildSummary()` produces completed / correct / incorrect reps, average form accuracy, average rep duration, incomplete attempts, time to validate posture, per-joint min/max/mean angles and per-issue rep counts. These are stored via `POST /api/workouts` as `metrics` (e.g. `average_rep_score`, `leftKnee_min_deg`) and `feedback` (e.g. "Your knees are moving inward (3 reps)").
+
+The summary screen also shows an **AthletIQ performance score** (display only, not stored):
+
+$$\text{performance} = 0.7 \cdot \text{accuracy} + 30 \cdot \min\left(1, \frac{\text{reps}}{\text{target}}\right)$$
+
+with the messages "Outstanding Biomechanical Precision!" (≥ 85), "Good Form. Keep Practicing!" (≥ 70) and "Focus On Controlled Range of Motion." (below 70).
 
 The session is submitted once (`WorkoutProvider.endSession()` is memoised). If the backend is unreachable it is queued in `SharedPreferences` and uploaded at the start of the next workout. A workout ended before the target is saved with `sessionStatus: interrupted`.
 

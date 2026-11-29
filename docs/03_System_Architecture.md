@@ -4,22 +4,25 @@
 
 ## Overview
 
-AthletIQ follows a **three-layer client-server architecture** augmented by an on-device AI processing pipeline that runs entirely within the mobile client.
+AthletIQ is a **three-tier client–server system** with an **on-device AI pipeline** inside the mobile client.
 
 ```
-┌─────────────────────────────────────────────────────┐
-│               LAYER 1: Flutter Mobile Client         │
-│         (UI + State + AI Engine + Camera)            │
-├─────────────────────────────────────────────────────┤
-│               LAYER 2: Node.js REST API              │
-│         (Auth + Business Logic + Analytics)          │
-├─────────────────────────────────────────────────────┤
-│               LAYER 3: PostgreSQL Database           │
-│         (Persistent Storage + Relational Data)       │
-└─────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────┐
+│  TIER 1 · Mobile client (Android)                         │
+│  Flutter UI + Provider state + Dart biomechanics engine   │
+│  Kotlin native layer: CameraX + MediaPipe Pose Landmarker │
+├──────────────────────────────────────────────────────────┤
+│  TIER 2 · REST API (Node.js / Express)                    │
+│  Auth · Profile · Exercises · Workouts · Analytics        │
+├──────────────────────────────────────────────────────────┤
+│  TIER 3 · PostgreSQL (via Prisma ORM)                     │
+│  users · user_profiles · exercises · workout_sessions ·   │
+│  session_metrics · session_feedback                       │
+└──────────────────────────────────────────────────────────┘
+          External: Cloudinary CDN (exercise images / GIFs)
 ```
 
-The key architectural distinction of AthletIQ is that **AI inference happens entirely on-device** (Layer 1). The backend (Layer 2) never receives raw video or landmark data — only summarised session metrics after a workout is complete.
+**Key design decision:** all AI inference happens **on the phone**. The backend never receives video frames or landmarks, only the session summary after a workout (reps, accuracy, duration, joint statistics, feedback messages).
 
 ---
 
@@ -27,265 +30,263 @@ The key architectural distinction of AthletIQ is that **AI inference happens ent
 
 ```mermaid
 flowchart TD
-    subgraph MOBILE["📱 Flutter Mobile App"]
-        UI["Flutter UI\n(Screens & Widgets)"]
-        PROV["Provider\nState Management"]
-        API_SVC["ApiService\nHTTP Client"]
-        subgraph NATIVE["Kotlin Native Layer"]
-            CAM["CameraX\nCamera Pipeline"]
-            MP["MediaPipe\nPose Landmarker"]
+    USER((Athlete)) --> UI
+
+    subgraph MOBILE["Flutter app (Android)"]
+        UI["Screens & widgets"]
+        PROV["Providers (ChangeNotifier)"]
+        REPO["Repositories"]
+        API_SVC["ApiService (http + JWT)"]
+        PREF["SharedPreferences (offline queue)"]
+        subgraph NATIVE["Kotlin native layer"]
+            CAM["CameraX Preview + ImageAnalysis"]
+            MP["MediaPipe Pose Landmarker (Full)"]
         end
-        EC["EventChannel\nLandmark Stream"]
-        BIO["Biomechanics\nEngine"]
-        SM["Exercise\nState Machine"]
-        RC["Rep\nCounter"]
-        FF["Form\nFeedback"]
-        PAINT["CustomPainter\nSkeleton Overlay"]
+        PDS["PoseDetectionService (Stream of PoseEvent)"]
+        ANA["ExerciseAnalyzer"]
+        RULES["ExerciseRules (19 exercises)"]
+        FSM["RepStateMachine"]
+        PAINT["SkeletonPainter / GhostPosePainter"]
     end
 
-    subgraph BACKEND["🖥️ Node.js Backend"]
-        ROUTES["Express Routes"]
-        MW["Middleware\nAuth / Rate-limit / Helmet"]
+    subgraph BACKEND["Node.js backend"]
+        MW["Helmet · CORS · Rate limit"]
+        ROUTES["Express routers"]
+        AUTH["JWT auth + Zod validation"]
         CTRL["Controllers"]
         SVC["Services"]
-        PRISMA["Prisma ORM"]
+        PRISMA["Prisma Client"]
     end
 
-    subgraph DB["🗄️ PostgreSQL"]
-        USERS["users"]
-        PROFILES["user_profiles"]
-        EXERCISES["exercises"]
-        SESSIONS["workout_sessions"]
-        METRICS["session_metrics"]
-        FEEDBACK["session_feedback"]
+    subgraph DB["PostgreSQL"]
+        T1["users / user_profiles"]
+        T2["exercises"]
+        T3["workout_sessions"]
+        T4["session_metrics / session_feedback"]
     end
 
-    USER((👤 Athlete)) --> UI
-    UI --> PROV
-    PROV --> API_SVC
-    API_SVC -->|"JWT Bearer\nHTTP REST"| ROUTES
+    CDN[("Cloudinary CDN")]
 
-    CAM -->|"ImageProxy\nframes"| MP
-    MP -->|"33 Landmarks\nper frame"| EC
-    EC -->|"Stream<List>"| BIO
-    BIO --> SM
-    SM --> RC
-    SM --> FF
-    BIO --> PAINT
-    PAINT --> UI
+    UI --> PROV --> REPO --> API_SVC
+    REPO <--> PREF
+    API_SVC -->|"HTTPS/HTTP JSON, Bearer token"| MW
+    MW --> ROUTES --> AUTH --> CTRL --> SVC --> PRISMA
+    PRISMA --> T1 & T2 & T3 & T4
+    UI -->|"Image.network"| CDN
 
-    ROUTES --> MW
-    MW --> CTRL
-    CTRL --> SVC
-    SVC --> PRISMA
-
-    PRISMA --> USERS
-    PRISMA --> PROFILES
-    PRISMA --> EXERCISES
-    PRISMA --> SESSIONS
-    PRISMA --> METRICS
-    PRISMA --> FEEDBACK
+    CAM -->|"frames"| MP
+    MP -->|"33 landmarks / frame (EventChannel)"| PDS
+    PDS --> ANA
+    ANA --> RULES
+    ANA --> FSM
+    ANA -->|"state, feedback, rep events"| UI
+    PDS --> PAINT --> UI
 ```
 
 ---
 
 ## Frontend Architecture
 
-The Flutter app uses a **feature-first** folder structure. Each feature is a self-contained module with its own screens, widgets, providers, and models.
+The Flutter app uses a **feature-first** layout with a shared data layer.
 
 ```
-lib/
+frontend/lib/
+├── main.dart                         # Entry point
+├── app.dart                          # MaterialApp, MultiProvider, theme, router
 ├── core/
-│   ├── constants/
-│   │   ├── api_constants.dart       # Base URL, endpoint paths
-│   │   └── app_constants.dart       # App-wide constants
-│   ├── theme/
-│   │   ├── app_theme.dart           # Light + dark ThemeData
-│   │   └── app_colors.dart          # Brand colour palette
-│   └── utils/
-│       ├── angle_calculator.dart    # Joint angle math
-│       └── validators.dart          # Form input validators
-│
-├── features/
-│   ├── auth/
-│   │   ├── screens/                 # LoginScreen, RegisterScreen
-│   │   ├── providers/               # AuthProvider (ChangeNotifier)
-│   │   └── models/                  # UserModel
-│   ├── dashboard/
-│   │   ├── screens/                 # DashboardScreen
-│   │   └── widgets/                 # TodaySummaryCard, QuickStartCard
-│   ├── exercises/
-│   │   ├── screens/                 # ExerciseListScreen, ExerciseDetailScreen
-│   │   ├── providers/               # ExerciseProvider
-│   │   └── models/                  # ExerciseModel
-│   ├── pose_detection/
-│   │   ├── screens/                 # PoseDetectionScreen
-│   │   ├── widgets/                 # SkeletonPainter, FeedbackOverlay
-│   │   ├── providers/               # PoseProvider
-│   │   └── services/
-│   │       ├── mediapipe_service.dart   # EventChannel subscription
-│   │       ├── biomechanics_engine.dart # Angle + posture computation
-│   │       ├── exercise_state_machine.dart
-│   │       └── form_feedback_service.dart
-│   ├── workouts/
-│   │   ├── screens/                 # WorkoutHistoryScreen, SessionDetailScreen
-│   │   ├── providers/               # WorkoutProvider
-│   │   └── models/                  # WorkoutSessionModel, SessionMetricModel
-│   ├── analytics/
-│   │   ├── screens/                 # AnalyticsDashboardScreen
-│   │   ├── widgets/                 # WeeklyVolumeChart, AccuracyTrendChart
-│   │   └── providers/               # AnalyticsProvider
-│   └── profile/
-│       ├── screens/                 # ProfileScreen, EditProfileScreen
-│       └── providers/               # ProfileProvider
-│
-└── main.dart                        # App entry point, MultiProvider setup
+│   ├── constants/app_constants.dart  # API base URL, storage keys, routes, rep options
+│   ├── routing/app_router.dart       # Named-route table (12 routes)
+│   ├── services/api_service.dart     # HTTP wrapper, JWT header, secure storage
+│   └── theme/app_theme.dart          # Colours (blue #2563EB / white), text styles
+├── data/
+│   ├── models/models.dart            # UserModel, ExerciseModel, WorkoutSession, …
+│   └── repositories/repositories.dart# Auth, Exercise, Workout (+offline queue), Analytics
+├── shared/widgets/widgets.dart       # Reusable cards, buttons, empty states
+└── features/
+    ├── providers.dart                # 8 ChangeNotifier providers
+    ├── main_nav_screen.dart          # Bottom nav: Home · History · Progress · Profile
+    ├── authentication/screens/       # splash, login, register
+    ├── dashboard/screens/            # dashboard_screen
+    ├── exercises/screens/            # exercise_list, exercise_detail
+    ├── workout/screens/              # workout_config, workout (live), workout_summary
+    ├── history/screens/              # history_screen
+    ├── progress/screens/             # progress_screen
+    ├── profile/screens/              # profile_screen
+    ├── pose_detection/
+    │   ├── models/pose_landmark.dart          # PoseLandmark, PoseFrame, landmark indices
+    │   ├── services/pose_detection_service.dart # Method/EventChannel bridge
+    │   └── widgets/
+    │       ├── skeleton_painter.dart          # Live skeleton overlay
+    │       └── target_pose_painter.dart       # Ghost pose + animated demo
+    └── biomechanics/
+        ├── biomechanics_engine.dart  # Angles, lean, ramp scoring, EMA smoothing
+        ├── exercise_config.dart      # ExerciseType enum + all thresholds
+        ├── rep_state_machine.dart    # Generic rep FSM
+        ├── exercise_rules.dart       # Per-exercise visibility/posture/technique rules
+        ├── exercise_analyzer.dart    # Orchestrator + session summary
+        └── target_pose.dart          # Reference poses (forward kinematics)
+
+frontend/android/app/src/main/
+├── kotlin/com/athletiq/athletiq/
+│   ├── MainActivity.kt               # Registers controller + platform view
+│   ├── PoseCameraController.kt       # CameraX, MediaPipe, channels
+│   └── CameraPreviewFactory.kt       # Native PreviewView as a Flutter platform view
+└── assets/pose_landmarker_full.task  # MediaPipe model (~9 MB)
 ```
 
-### Frontend Data Flow
+### Screen flow
 
 ```mermaid
 flowchart LR
-    SCREEN["Screen\n(StatelessWidget)"] -->|"watches"| PROVIDER["Provider\n(ChangeNotifier)"]
-    PROVIDER -->|"calls"| API["ApiService\n(HTTP)"]
-    API -->|"response"| PROVIDER
-    PROVIDER -->|"notifyListeners"| SCREEN
+    SPL[Splash] -->|token valid| NAV
+    SPL -->|no token| LOG[Login]
+    LOG <--> REG[Register]
+    LOG --> NAV
+    REG --> NAV
+    subgraph NAV["Main navigation"]
+        HOME[Dashboard]
+        HIS[History]
+        PRO[Progress]
+        PRF[Profile]
+    end
+    HOME --> CAT[Exercise catalogue]
+    CAT --> DET[Exercise detail]
+    DET --> CFG[Workout config]
+    CFG --> WRK[Live workout]
+    WRK --> SUM[Workout summary]
+    SUM -->|Do another set| CFG
+    SUM -->|Continue| HOME
 ```
 
-### Pose Detection Screen Data Flow
+### Data flow (UI ↔ backend)
+
+```mermaid
+flowchart LR
+    SCREEN["Screen"] -->|"context.watch"| PROVIDER["Provider"]
+    PROVIDER -->|"calls"| REPO["Repository"]
+    REPO --> API["ApiService"]
+    API -->|"JSON"| REPO
+    REPO --> PROVIDER
+    PROVIDER -->|"notifyListeners()"| SCREEN
+```
+
+### Live workout data flow
 
 ```mermaid
 sequenceDiagram
-    participant K as Kotlin Native
+    participant K as Kotlin (CameraX + MediaPipe)
     participant EC as EventChannel
-    participant PP as PoseProvider
-    participant BE as BiomechanicsEngine
-    participant SM as StateMachine
-    participant UI as Flutter UI
+    participant PS as PoseDetectionService
+    participant AN as ExerciseAnalyzer
+    participant RS as ExerciseRules + RepStateMachine
+    participant UI as WorkoutScreen (HUD + painters)
+    participant WP as WorkoutProvider
+    participant API as Backend
 
-    K->>EC: Push landmark list (33 points)
-    EC->>PP: Stream<dynamic> event
-    PP->>BE: computeAngles(landmarks)
-    BE->>SM: updateState(angles)
-    SM->>PP: repCount, phase, feedback
-    PP->>UI: notifyListeners()
-    UI->>UI: Repaint CustomPainter + overlay
+    K->>EC: Float64 arrays (33 image + 33 world landmarks)
+    EC->>PS: event {type: pose | noPose | error}
+    PS->>UI: PoseFrame (skeleton repaint via ValueNotifier)
+    PS->>AN: process(frame)
+    AN->>RS: visibility → posture → signals → FSM update
+    RS-->>AN: phase, rep events, technique checks
+    AN-->>UI: state (status, reps, form %, feedback, red joints)
+    Note over AN,UI: target reached or user ends
+    UI->>WP: endSession(summary)
+    WP->>API: POST /api/workouts
+    API-->>WP: 201 Created (or queued offline on failure)
 ```
 
 ---
 
 ## Backend Architecture
 
-The Node.js backend follows a **layered MVC-like pattern**: Routes → Middleware → Controllers → Services → Prisma.
+Layered pattern: **Routes → Middleware → Controllers → Services → Prisma**.
 
 ```
 backend/
+├── server.js                    # Starts HTTP server, graceful shutdown
 ├── src/
-│   ├── app.js                     # Express app factory
-│   ├── server.js                  # HTTP server entry point
-│   ├── routes/
-│   │   ├── auth.routes.js
-│   │   ├── profile.routes.js
-│   │   ├── exercise.routes.js
-│   │   ├── workout.routes.js
-│   │   └── analytics.routes.js
+│   ├── app.js                   # Express app: Helmet, CORS, rate limit, Swagger, routes
+│   ├── config/
+│   │   ├── database.js          # Prisma client singleton
+│   │   └── cloudinary.js        # Cloudinary SDK config (not yet used by a route)
+│   ├── routes/                  # auth, profile, exercise, workout, analytics
 │   ├── middleware/
-│   │   ├── auth.middleware.js      # JWT verification
-│   │   ├── rateLimiter.js         # express-rate-limit config
-│   │   ├── validate.js            # Zod schema validation
-│   │   └── errorHandler.js        # Global error handler
-│   ├── controllers/
-│   │   ├── auth.controller.js
-│   │   ├── profile.controller.js
-│   │   ├── exercise.controller.js
-│   │   ├── workout.controller.js
-│   │   └── analytics.controller.js
-│   ├── services/
-│   │   ├── auth.service.js        # Business logic: register, login
-│   │   ├── profile.service.js
-│   │   ├── exercise.service.js    # Catalogue queries
-│   │   ├── workout.service.js     # Session CRUD
-│   │   └── analytics.service.js  # Aggregation queries
-│   └── utils/
-│       ├── jwt.utils.js           # sign / verify helpers
-│       ├── hash.utils.js          # bcrypt helpers
-│       └── response.utils.js      # Standardised response shapes
-│
-└── prisma/
-    ├── schema.prisma
-    ├── seed.js
-    └── migrations/
+│   │   ├── auth.middleware.js   # JWT verification + user existence check
+│   │   ├── error.middleware.js  # Central error handler (Prisma, JWT, Zod)
+│   │   └── notFound.middleware.js
+│   ├── controllers/             # HTTP layer: parse request, send JSON
+│   ├── services/                # Business logic + Prisma queries
+│   └── validators/schemas.js    # Zod schemas + validate() middleware
+├── prisma/
+│   ├── schema.prisma
+│   ├── migrations/20261126195029_init/
+│   ├── seed.js                  # 19 exercises (upsert) + retire old ones
+│   └── backups/                 # JSON backups of retired exercises
+└── tests/api.test.js            # Jest + Supertest
 ```
 
-### Request Lifecycle
+### Request lifecycle
 
 ```mermaid
 flowchart TD
-    REQ["Incoming HTTP Request"] --> HELMET["Helmet\n(Security Headers)"]
-    HELMET --> RATELIMIT["Rate Limiter"]
-    RATELIMIT --> CORS["CORS Middleware"]
-    CORS --> ROUTER["Express Router"]
-    ROUTER --> AUTH_MW["Auth Middleware\n(JWT Verify)"]
-    AUTH_MW --> VALIDATE["Zod Validation"]
-    VALIDATE --> CONTROLLER["Controller\n(HTTP layer)"]
-    CONTROLLER --> SERVICE["Service\n(Business logic)"]
-    SERVICE --> PRISMA["Prisma\n(DB query)"]
-    PRISMA --> SERVICE
-    SERVICE --> CONTROLLER
-    CONTROLLER --> RESP["JSON Response"]
-    VALIDATE -->|"400 error"| ERR["Error Handler"]
-    AUTH_MW -->|"401 error"| ERR
-    SERVICE -->|"thrown error"| ERR
-    ERR --> RESP
+    REQ["HTTP request"] --> HELMET["Helmet headers"]
+    HELMET --> CORS["CORS"]
+    CORS --> RL["Global rate limit (100 / 15 min)"]
+    RL --> JSON["express.json (10 MB)"]
+    JSON --> ROUTER["Router"]
+    ROUTER --> ARL["Auth rate limit (10 / 15 min, auth routes only)"]
+    ARL --> AUTH_MW["authenticate (JWT)"]
+    ROUTER --> AUTH_MW
+    AUTH_MW --> VAL["validate(Zod schema)"]
+    VAL --> CTRL["Controller"]
+    CTRL --> SVC["Service"]
+    SVC --> DB["Prisma → PostgreSQL"]
+    DB --> SVC --> CTRL --> RES["{ success, data }"]
+    AUTH_MW -->|401| ERR["errorHandler"]
+    VAL -->|400| RES
+    SVC -->|"throws (404/403/409)"| ERR
+    ERR --> RES
 ```
 
 ---
 
 ## Database Architecture
 
-See [04 Database Design](./04_Database_Design.md) for full schema details.
+See [04 Database Design](./04_Database_Design.md).
 
 ```mermaid
 flowchart LR
-    U["users"] --> UP["user_profiles"]
-    U --> WS["workout_sessions"]
-    WS --> SM["session_metrics"]
-    WS --> SF["session_feedback"]
-    E["exercises"] --> SM
-    E --> SF
+    U["users"] -->|1:1| UP["user_profiles"]
+    U -->|1:N| WS["workout_sessions"]
+    E["exercises"] -->|1:N| WS
+    WS -->|1:N| SM["session_metrics"]
+    WS -->|1:N| SF["session_feedback"]
 ```
 
 ---
 
 ## AI Processing Pipeline
 
-The on-device AI pipeline runs entirely within the Android process, isolated from the backend.
-
 ```mermaid
 flowchart TD
-    CAM["📷 CameraX\nImageAnalysis"] -->|"YUV_420_888\nImageProxy"| CONV["Frame Converter\n(to Bitmap)"]
-    CONV -->|"Bitmap"| MPL["MediaPipe\nPoseLandmarker\n.detect()"]
-    MPL -->|"PoseLandmarkerResult\n33 × (x,y,z,visibility)"| FILT["Landmark Filter\n(visibility > 0.5)"]
-    FILT -->|"validated landmarks"| NORM["Coordinate\nNormaliser"]
-    NORM -->|"normalised coords"| ANGLE["Joint Angle\nCalculator\n(law of cosines)"]
-    ANGLE -->|"joint angles (°)"| STATE["Exercise\nState Machine"]
-    STATE -->|"phase transition"| REPC["Rep Counter\n+1"]
-    STATE -->|"current phase"| FORM["Form Accuracy\nEvaluator"]
-    FORM -->|"score (0-100)"| FB["Feedback\nMessage Generator"]
-    ANGLE --> PAINT["CustomPainter\nSkeleton Renderer"]
-    FB --> UI["Flutter Overlay UI"]
-    PAINT --> UI
+    CAM["CameraX ImageAnalysis (4:3, RGBA, keep latest)"] --> BMP["toBitmap() + rotate upright"]
+    BMP --> MPL["PoseLandmarker.detectAsync (LIVE_STREAM)"]
+    MPL --> PACK["Pack 33 image + 33 world landmarks as Float64"]
+    PACK --> EC["EventChannel"]
+    EC --> PF["PoseFrame (Dart)"]
+    PF --> VIS["Visibility & framing check (visibility ≥ 0.5, in frame)"]
+    VIS --> MEAS["Measure angles (world coords) + EMA smoothing"]
+    MEAS --> POST{"Posture validated?"}
+    POST -->|"no: score ≥ 75 % for 1 s?"| GHOST["Ghost pose + checklist"]
+    POST -->|yes| FSM["RepStateMachine (hysteresis, debounce)"]
+    FSM --> REP["Rep event: completed / too shallow / too fast / timed out"]
+    MEAS --> TECH["Technique checks (weighted)"]
+    TECH --> SCORE["Rep score = 0.6 technique + 0.4 ROM"]
+    REP --> SCORE
+    SCORE --> FB["Feedback priority → one message"]
+    FB --> HUD["HUD + red joints on skeleton"]
 ```
-
-**Pipeline Performance Targets:**
-
-| Stage | Target Latency |
-|-------|---------------|
-| CameraX frame delivery | ≤ 33 ms (30 FPS) |
-| MediaPipe inference | ≤ 20 ms (Full model, mid-range device) |
-| Landmark serialisation | ≤ 3 ms |
-| Flutter Dart processing | ≤ 5 ms |
-| **End-to-end** | **≤ 61 ms** |
 
 ---
 
@@ -293,56 +294,41 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    subgraph CLIENT["Mobile Client"]
-        FSS["flutter_secure_storage\n(Keystore-backed)"]
-        TOKEN["JWT Access Token"]
-        FSS --> TOKEN
+    subgraph CLIENT["Mobile client"]
+        FSS["flutter_secure_storage (Keystore)"] --> TOKEN["JWT"]
     end
-
-    subgraph TRANSPORT["Transport"]
-        HTTPS["HTTPS / TLS\n(production)"]
-    end
-
     subgraph SERVER["Backend"]
-        HL["Helmet Headers"]
-        RL["Rate Limiter\n10 req/15 min auth\n100 req/15 min API"]
-        JV["JWT Verification\nHS256 + expiry check"]
-        ZOD["Zod Schema\nInput Validation"]
-        BCRYPT["bcrypt\nCost Factor 12"]
-        PRISMA["Prisma\nParameterised Queries\n(no SQL injection)"]
+        HL["Helmet"] --> RL["Rate limiting"]
+        RL --> JV["JWT verify (HS256, expiry) + user exists"]
+        JV --> ZOD["Zod validation"]
+        ZOD --> OWN["Ownership check (sessions)"]
+        OWN --> PRISMA["Prisma (parameterised SQL)"]
+        BCRYPT["bcrypt (12 rounds)"] -.-> PRISMA
     end
-
-    TOKEN -->|"Authorization: Bearer"| HTTPS
-    HTTPS --> HL
-    HL --> RL
-    RL --> JV
-    JV --> ZOD
-    ZOD --> PRISMA
-    BCRYPT -.->|"used at register/login"| PRISMA
+    TOKEN -->|"Authorization: Bearer"| HL
 ```
-
-**Security layers summary:**
 
 | Threat | Mitigation |
 |--------|-----------|
-| Brute-force login | Rate limiting (10 req/15 min) + bcrypt delay |
-| Token theft | Secure storage (Android Keystore) |
-| XSS / header injection | Helmet security headers |
+| Brute-force login | Auth rate limit (10 / 15 min) + bcrypt cost |
+| Password leak from DB | bcrypt hashes only, never plaintext |
+| Token theft on device | Encrypted secure storage |
+| Forged / expired token | HS256 signature + `exp` check; deleted users rejected |
+| Malformed input | Zod schemas, 400 errors |
 | SQL injection | Prisma parameterised queries |
-| Weak passwords | Zod validation (min 8 chars, complexity) |
-| Expired tokens | JWT `exp` claim; 7-day TTL |
-| MITM attacks | HTTPS/TLS (production deployment) |
-| Credential brute force | bcrypt cost factor 12 (~300 ms/hash) |
+| Reading another user's sessions | Service-level ownership check → 403 |
+| Header attacks | Helmet |
+| Video privacy | Frames never leave the device |
 
 ---
 
-## Deployment Architecture (Development vs Production)
+## Deployment (development vs production)
 
-| Aspect | Development | Production (Target) |
+| Aspect | Development (current) | Production (target) |
 |--------|-------------|---------------------|
-| Backend host | `localhost:3000` | Cloud VM / container |
-| Database | Local PostgreSQL | Managed PostgreSQL (e.g., Supabase) |
-| TLS | None | Nginx reverse proxy + Let's Encrypt |
-| Env secrets | `.env` file | Secret manager / env vars |
-| Flutter API URL | `10.0.2.2:3000` (emulator) | Production domain |
-| Logging | Console | Structured log aggregator |
+| Backend | `npm run dev` on `localhost:3000` | Cloud VM / container behind Nginx |
+| Database | Local PostgreSQL (`athleteiq_db`) | Managed PostgreSQL |
+| TLS | None (HTTP on LAN) | HTTPS (Let's Encrypt) |
+| Secrets | `.env` file | Environment / secret manager |
+| App API URL | LAN IP in `app_constants.dart` (e.g. `http://192.168.x.x:3000/api`) | Production domain |
+| Media | Cloudinary | Cloudinary |

@@ -1,90 +1,114 @@
-# AthletIQ - Project Setup & Installation Guide
+# 07 · Project Setup & Installation
 
 ## 1. Prerequisites
 
-- **Flutter SDK**: Version 3.19.0 or higher
-- **Dart SDK**: Included with Flutter
-- **Android Studio**: Arctic Fox or newer with Android SDK 34 and NDK
-- **Node.js**: LTS v20.x or v24.x
-- **PostgreSQL**: Version 14, 15, or 16
-- **Git**
+| Tool | Version used in development | Minimum |
+|---|---|---|
+| Flutter SDK (includes Dart) | 3.50.1 stable | Dart SDK ^3.14 |
+| Android Studio + Android SDK | recent | device/emulator with Android 7.0 (API 24)+ |
+| Node.js | v24.18 | v20 LTS |
+| PostgreSQL | local install | 14+ |
+| Git | any | |
+
+A **physical Android phone** is strongly recommended: the emulator camera is not good enough for pose detection.
 
 ---
 
-## 2. Backend Setup
-
-### Step 1: Navigate to backend directory
+## 2. Backend
 
 ```bash
 cd backend
-```
-
-### Step 2: Install dependencies
-
-```bash
 npm install
-```
-
-### Step 3: Configure Environment
-
-Copy `.env.example` to `.env`:
-
-```bash
 cp .env.example .env
 ```
 
-Update `DATABASE_URL` with your local PostgreSQL credentials:
+Edit `.env`:
 
 ```env
-DATABASE_URL="postgresql://postgres:password@localhost:5432/athletiq_db?schema=public"
-JWT_SECRET="athletiq_super_secret_jwt_key_with_at_least_32_characters"
+NODE_ENV=development
 PORT=3000
+DATABASE_URL="postgresql://USERNAME:PASSWORD@localhost:5432/athleteiq_db?schema=public"
+JWT_SECRET=<a random string of at least 32 characters>
+JWT_EXPIRES_IN=7d
+BCRYPT_ROUNDS=12
+RATE_LIMIT_WINDOW_MS=900000
+RATE_LIMIT_MAX_REQUESTS=100
+AUTH_RATE_LIMIT_MAX=10
+CORS_ORIGIN=*
+# Only needed for future media uploads (src/config/cloudinary.js)
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
 ```
 
-### Step 4: Run Prisma Migrations & Seed Data
+Create the database schema and load the exercises:
 
 ```bash
-# Generate Prisma client
-npx prisma generate
-
-# Run migrations
-npx prisma migrate dev --name init
-
-# Seed exercise catalogue
-npm run prisma:seed
+npx prisma generate          # generate Prisma client
+npx prisma migrate dev       # apply migrations (creates the 6 tables)
+npm run prisma:seed          # upsert the 19 AI-tracked exercises (+ media URLs)
 ```
 
-### Step 5: Start the Backend Server
+Start the server:
 
 ```bash
-npm run dev
-# Server runs at http://localhost:3000
-# Swagger API docs at http://localhost:3000/api-docs
+npm run dev                  # nodemon, auto-restart
+# API:        http://localhost:3000/api
+# Health:     http://localhost:3000/health
+# Swagger UI: http://localhost:3000/api-docs
 ```
+
+Other scripts: `npm start` (no reload), `npm test` (Jest), `npm run prisma:studio` (database GUI).
+
+> Re-running the seed is safe. It overwrites exercise details and media URLs from `seed.js`. Edit media links in `seed.js`, not directly in the database.
 
 ---
 
-## 3. Android & Flutter Frontend Setup
-
-### Step 1: Navigate to frontend directory
+## 3. Flutter App (Android)
 
 ```bash
 cd frontend
-```
-
-### Step 2: Fetch dependencies
-
-```bash
 flutter pub get
 ```
 
-### Step 3: Configure API Endpoint
+### Point the app at your backend
 
-- **Android Emulator**: Uses `http://10.0.2.2:3000/api` (default in `app_constants.dart`).
-- **Physical Android Device**: Update `baseUrl` in `lib/core/constants/app_constants.dart` to your computer's local LAN IP (e.g. `http://192.168.1.100:3000/api`).
+Edit `lib/core/constants/app_constants.dart`:
 
-### Step 4: Run on Android
+```dart
+static const String baseUrl = 'http://<your-PC-LAN-IP>:3000/api';
+```
+
+| Where the app runs | Base URL |
+|---|---|
+| Physical phone on the same Wi-Fi | `http://<PC LAN IP>:3000/api` (find it with `ipconfig`) |
+| Android emulator | `http://10.0.2.2:3000/api` |
+
+Allow port 3000 through the Windows firewall if the phone can't connect.
+
+### MediaPipe model
+
+`android/app/src/main/assets/pose_landmarker_full.task` must exist (it is in the repository, ~9 MB). It is stored uncompressed via `noCompress += "task"` in `android/app/build.gradle.kts`.
+
+### Run
 
 ```bash
-flutter run
+flutter devices
+flutter run                  # debug build on the connected phone
+flutter build apk --release  # installable APK in build/app/outputs/flutter-apk/
 ```
+
+Grant the camera permission when asked.
+
+---
+
+## 4. Typical Problems
+
+| Symptom | Fix |
+|---|---|
+| App shows network errors | Wrong `baseUrl`, phone not on the same network, firewall blocking port 3000, backend not running |
+| `P1001` / can't reach database | PostgreSQL not running or wrong `DATABASE_URL` |
+| Exercise images/GIFs missing | Run `npm run prisma:seed` again; check that the URLs in `seed.js` open in a browser |
+| "Camera could not start" | Close other camera apps; check the permission in Android settings |
+| Skeleton not shown | Stand 2–3 m away with good light so the whole body is visible |
+| `flutter test` fails with "Application Control policy has blocked this file" | Windows Smart App Control / WDAC is blocking `flutter_tester.exe`; add an exclusion for the Flutter SDK folder or run the tests on another machine |
