@@ -141,6 +141,8 @@ Secondary actor **Backend server**: Store Session, Compute Analytics.
 
 ## 6. Chapter 4: System Design: Figure List
 
+All of these diagrams (and more) are ready in **[`docs/diagrams/`](./diagrams/README.md)**: ER, class (6), component + deployment, use case, sequence (7), activity (5), DFD levels 0–2, flowcharts (8) and state diagrams (5). That's 43 Mermaid diagrams, all checked to render with Mermaid CLI. Export them as PNG/SVG from <https://mermaid.live>.
+
 | Fig. | Diagram | Where to get it |
 |---|---|---|
 | 4.1 | Three-tier architecture | doc 03 *Overview* (ASCII; redraw in draw.io) |

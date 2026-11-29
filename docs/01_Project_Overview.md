@@ -143,4 +143,5 @@ Bicep Curls, Shoulder Press, Deadlift, Tricep Dips and Plank were tracked in an 
 | [11 Backend Architecture](./11_Backend_Architecture.md) | Express internals and security |
 | [12 Future Enhancements](./12_Future_Enhancements.md) | Done vs planned |
 | [13 Project Report Guide](./13_Project_Report_Guide.md) | Material for writing the project report |
+| [diagrams/](./diagrams/README.md) | ER, class, component, deployment, use-case, sequence, activity, DFD, flowchart and state diagrams (Mermaid) |
 | [DEVELOPMENT_PROGRESS](./DEVELOPMENT_PROGRESS.md) | Progress log and component inventory |
