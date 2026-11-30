@@ -8,7 +8,8 @@ class AppConstants {
   static const String tagline = 'Train Smarter. Move Better.';
 
   // API
-  static const String baseUrl = 'http://192.168.29.246:3000/api';
+  //static const String baseUrl = 'http://192.168.29.246:3000/api';
+  static const String baseUrl = 'https://backend-hzes.onrender.com/api';
   static const Duration connectionTimeout = Duration(seconds: 30);
   static const Duration receiveTimeout = Duration(seconds: 30);
 
