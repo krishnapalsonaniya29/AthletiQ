@@ -133,7 +133,7 @@ class _ExerciseListScreenState extends State<ExerciseListScreen> {
                               padding: const EdgeInsets.all(16),
                               itemCount: exProv.exercises.length +
                                   (exProv.isLoadingMore ? 1 : 0),
-                              separatorBuilder: (_, __) =>
+                              separatorBuilder: (_, _) =>
                                   const SizedBox(height: 10),
                               itemBuilder: (context, i) {
                                 if (i == exProv.exercises.length) {

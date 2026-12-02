@@ -106,7 +106,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           status: status,
                         ),
                       );
-                    }).toList(),
+                    }),
                   ],
                 );
               },

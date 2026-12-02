@@ -38,8 +38,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
         _emailController.text.trim(),
         _passwordController.text,
         _confirmPasswordController.text);
-    if (success && mounted)
+    if (success && mounted) {
       Navigator.pushReplacementNamed(context, AppConstants.dashboardRoute);
+    }
   }
 
   @override
@@ -76,8 +77,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
                     child: Text('Join AthletIQ today',
                         style: TextStyle(color: AppTheme.secondaryText))),
                 const SizedBox(height: 32),
-                Consumer<AuthProvider>(builder: (_, auth, __) {
-                  if (auth.errorMessage != null)
+                Consumer<AuthProvider>(builder: (_, auth, _) {
+                  if (auth.errorMessage != null) {
                     return Padding(
                         padding: const EdgeInsets.only(bottom: 16),
                         child: Container(
@@ -90,6 +91,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 style: const TextStyle(
                                     color: AppTheme.errorColor,
                                     fontSize: 13))));
+                  }
                   return const SizedBox.shrink();
                 }),
                 TextFormField(
@@ -124,14 +126,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             onPressed: () => setState(
                                 () => _obscurePassword = !_obscurePassword))),
                     validator: (v) {
-                      if (v == null || v.length < 8)
+                      if (v == null || v.length < 8) {
                         return 'Password must be at least 8 characters';
-                      if (!RegExp(r'[A-Z]').hasMatch(v))
+                      }
+                      if (!RegExp(r'[A-Z]').hasMatch(v)) {
                         return 'Must contain an uppercase letter';
-                      if (!RegExp(r'[a-z]').hasMatch(v))
+                      }
+                      if (!RegExp(r'[a-z]').hasMatch(v)) {
                         return 'Must contain a lowercase letter';
-                      if (!RegExp(r'[0-9]').hasMatch(v))
+                      }
+                      if (!RegExp(r'[0-9]').hasMatch(v)) {
                         return 'Must contain a digit';
+                      }
                       return null;
                     }),
                 const SizedBox(height: 16),
@@ -153,7 +159,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         : null),
                 const SizedBox(height: 24),
                 Consumer<AuthProvider>(
-                    builder: (_, auth, __) => CustomButton(
+                    builder: (_, auth, _) => CustomButton(
                         label: 'Create Account',
                         isLoading: auth.isLoading,
                         onPressed: _register)),

@@ -223,10 +223,11 @@ class ExerciseDetailScreen extends StatelessWidget {
       instructions = rawInstructions.map((e) => e.toString()).toList();
     } else if (rawInstructions is Map && rawInstructions['en'] != null) {
       final en = rawInstructions['en'];
-      if (en is List)
+      if (en is List) {
         instructions = en.map((e) => e.toString()).toList();
-      else if (en is String)
+      } else if (en is String) {
         instructions = [en];
+      }
     }
 
     dynamic rawMuscles =

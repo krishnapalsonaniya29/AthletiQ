@@ -40,6 +40,16 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 shrinking/obfuscation breaks MediaPipe's native (JNI) and protobuf
+            // reflection lookups, crashing the camera screen in release builds only.
+            // Disable it so release behaves like debug.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            // Kept in case minification is re-enabled later (see proguard-rules.pro).
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

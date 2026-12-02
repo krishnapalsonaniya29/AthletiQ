@@ -254,7 +254,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                           ),
                         ),
                       );
-                    }).toList(),
+                    }),
 
                   const SizedBox(height: 20),
                 ],

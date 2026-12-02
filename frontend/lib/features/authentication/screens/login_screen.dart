@@ -30,8 +30,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final auth = Provider.of<AuthProvider>(context, listen: false);
     final success = await auth.login(
         _emailController.text.trim(), _passwordController.text);
-    if (success && mounted)
+    if (success && mounted) {
       Navigator.pushReplacementNamed(context, AppConstants.dashboardRoute);
+    }
   }
 
   @override
@@ -70,7 +71,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         style: TextStyle(
                             fontSize: 16, color: AppTheme.secondaryText))),
                 const SizedBox(height: 40),
-                Consumer<AuthProvider>(builder: (_, auth, __) {
+                Consumer<AuthProvider>(builder: (_, auth, _) {
                   if (auth.errorMessage != null) {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 16),
@@ -114,7 +115,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 24),
                 Consumer<AuthProvider>(
-                    builder: (_, auth, __) => CustomButton(
+                    builder: (_, auth, _) => CustomButton(
                         label: 'Sign In',
                         isLoading: auth.isLoading,
                         onPressed: _login)),

@@ -4,7 +4,6 @@ import 'package:provider/provider.dart';
 
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../shared/widgets/widgets.dart';
 import '../../providers.dart';
 
 class ProfileScreen extends StatefulWidget {

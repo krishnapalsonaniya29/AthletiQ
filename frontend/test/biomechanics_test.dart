@@ -11,7 +11,6 @@ import 'package:athletiq/features/biomechanics/biomechanics_engine.dart';
 import 'package:athletiq/features/biomechanics/exercise_analyzer.dart';
 import 'package:athletiq/features/biomechanics/exercise_config.dart';
 import 'package:athletiq/features/biomechanics/rep_state_machine.dart';
-import 'package:athletiq/features/biomechanics/target_pose.dart';
 import 'package:athletiq/features/pose_detection/models/pose_landmark.dart';
 import 'package:flutter_test/flutter_test.dart';
 
